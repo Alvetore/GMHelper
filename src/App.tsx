@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Box,
@@ -9,6 +9,7 @@ import {
   Heart,
   ImagePlus,
   Layers,
+  Maximize,
   Monitor,
   MoreHorizontal,
   Palette,
@@ -19,6 +20,8 @@ import {
   Upload,
   Volume2,
   VolumeX,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { BUILTIN_RULES } from './data/rules';
 import { COLOR_THEMES, MAX_TEMPLATES_PER_MODE, PRINT_FORMATS } from './data/themes';
@@ -116,6 +119,10 @@ export const App: React.FC = () => {
 
   // Drag/resize state
   const gridRef = useRef<HTMLDivElement | null>(null);
+  const digitalScrollerRef = useRef<HTMLDivElement | null>(null);
+  const [digitalFitZoom, setDigitalFitZoom] = useState<number>(1);
+  const [digitalZoomMode, setDigitalZoomMode] = useState<'fit' | 'manual'>('fit');
+  const [digitalManualZoom, setDigitalManualZoom] = useState<number>(1);
   const pointerOpRef = useRef<PointerOp | null>(null);
   const [dragGhost, setDragGhost] = useState<{
     instanceId: string;
@@ -172,6 +179,53 @@ export const App: React.FC = () => {
     const targetId = activeTemplateIdByMode[mode];
     return modeTemplates.find((t) => t.id === targetId) ?? modeTemplates[0];
   }, [modeTemplates, activeTemplateIdByMode, mode]);
+
+  // Natural pixel canvas for the Digital GM Screen so it scales crisply at any zoom level
+  const digitalBoardNaturalW = (activeTemplate?.cols ?? 6) * 218;
+  const digitalBoardNaturalH = (activeTemplate?.rows ?? 4) * 190;
+
+  useLayoutEffect(() => {
+    if (mode !== 'digital') return;
+    const el = digitalScrollerRef.current;
+    if (!el) return;
+
+    const recalc = () => {
+      const availW = Math.max(260, el.clientWidth - 28);
+      const availH = Math.max(240, el.clientHeight - 28);
+      const scaleW = availW / digitalBoardNaturalW;
+      const scaleH = availH / digitalBoardNaturalH;
+      const nextFit = Math.max(0.32, Math.min(scaleW, scaleH, 1.35));
+      setDigitalFitZoom(nextFit);
+    };
+
+    recalc();
+    const ro = new ResizeObserver(recalc);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [mode, digitalBoardNaturalW, digitalBoardNaturalH, isLibraryOpen]);
+
+  const effectiveDigitalZoom =
+    digitalZoomMode === 'fit' ? digitalFitZoom : digitalManualZoom;
+  const digitalZoomPercent = Math.round(effectiveDigitalZoom * 100);
+
+  const adjustDigitalZoom = useCallback(
+    (delta: number) => {
+      const base = digitalZoomMode === 'fit' ? digitalFitZoom : digitalManualZoom;
+      const next = Math.max(0.35, Math.min(1.6, Math.round((base + delta) * 20) / 20));
+      setDigitalZoomMode('manual');
+      setDigitalManualZoom(next);
+    },
+    [digitalFitZoom, digitalManualZoom, digitalZoomMode],
+  );
+
+  const handleDigitalWheelZoom = useCallback(
+    (e: React.WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      adjustDigitalZoom(e.deltaY < 0 ? 0.1 : -0.1);
+    },
+    [adjustDigitalZoom],
+  );
 
   const theme = COLOR_THEMES[activeTemplate?.themeId ?? 'obsidian-gold'];
 
@@ -1228,6 +1282,49 @@ export const App: React.FC = () => {
           </div>
 
           <div className="templates-utils">
+            {mode === 'digital' && (
+              <div
+                className="print-zoom-group digital-zoom-group"
+                title="Масштаб электронной ширмы (или Ctrl + колёсико мыши)"
+              >
+                <button
+                  type="button"
+                  className="zoom-btn"
+                  onClick={() => adjustDigitalZoom(-0.1)}
+                  title="Уменьшить масштаб"
+                >
+                  <ZoomOut size={13} />
+                </button>
+                <button
+                  type="button"
+                  className={`zoom-val-btn ${digitalZoomMode === 'fit' ? 'active' : ''}`}
+                  onClick={() => setDigitalZoomMode('fit')}
+                  title="Вписать всю ширму в экран (Авто)"
+                >
+                  {digitalZoomPercent}%
+                </button>
+                <button
+                  type="button"
+                  className="zoom-btn"
+                  onClick={() => adjustDigitalZoom(0.1)}
+                  title="Увеличить масштаб"
+                >
+                  <ZoomIn size={13} />
+                </button>
+                <button
+                  type="button"
+                  className={`zoom-btn ${digitalZoomMode === 'fit' ? 'active' : ''}`}
+                  onClick={() => {
+                    sound.playUiTick();
+                    setDigitalZoomMode('fit');
+                  }}
+                  title="Подогнать под размер экрана"
+                >
+                  <Maximize size={12} />
+                </button>
+              </div>
+            )}
+
             <div
               className={`occupancy-pill ${
                 occupancy.freeCells === 0
@@ -1335,30 +1432,44 @@ export const App: React.FC = () => {
 
           <main className="canvas-stage">
             {mode === 'digital' && activeTemplate ? (
-              <div className="digital-board-scroller">
+              <div
+                ref={digitalScrollerRef}
+                className={`digital-board-scroller bg-${activeTemplate.surfaceStyle}`}
+                onWheel={handleDigitalWheelZoom}
+              >
                 <div
-                  ref={gridRef}
-                  className={`digital-grid ${isEditMode ? 'edit-mode' : 'play-mode'} style-${activeTemplate.surfaceStyle} ${
-                    activeTemplate.blocks.some((b) => (b.scrollExpanded ?? 0) > 0)
-                      ? 'has-unrolled-scroll'
-                      : ''
-                  }`}
+                  className="digital-board-stage"
                   style={{
-                    gridTemplateColumns: `repeat(${activeTemplate.cols}, minmax(0, 1fr))`,
-                    gridTemplateRows: `repeat(${activeTemplate.rows}, minmax(124px, 1fr))`,
+                    width: Math.round(digitalBoardNaturalW * effectiveDigitalZoom),
+                    height: Math.round(digitalBoardNaturalH * effectiveDigitalZoom),
                   }}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={handleDropLibraryRule}
                 >
-                  {/* Clickable empty cells in edit mode so users can add art directly! */}
-                  {isEditMode && (
-                    <div
-                      className="grid-guides-layer"
-                      style={{
-                        gridTemplateColumns: `repeat(${activeTemplate.cols}, minmax(0, 1fr))`,
-                        gridTemplateRows: `repeat(${activeTemplate.rows}, minmax(124px, 1fr))`,
-                      }}
-                    >
+                  <div
+                    ref={gridRef}
+                    className={`digital-grid ${isEditMode ? 'edit-mode' : 'play-mode'} style-${activeTemplate.surfaceStyle} ${
+                      activeTemplate.blocks.some((b) => (b.scrollExpanded ?? 0) > 0)
+                        ? 'has-unrolled-scroll'
+                        : ''
+                    }`}
+                    style={{
+                      width: digitalBoardNaturalW,
+                      height: digitalBoardNaturalH,
+                      transform: `scale(${effectiveDigitalZoom})`,
+                      gridTemplateColumns: `repeat(${activeTemplate.cols}, minmax(0, 1fr))`,
+                      gridTemplateRows: `repeat(${activeTemplate.rows}, minmax(0, 1fr))`,
+                    }}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={handleDropLibraryRule}
+                  >
+                    {/* Clickable empty cells in edit mode so users can add art directly! */}
+                    {isEditMode && (
+                      <div
+                        className="grid-guides-layer"
+                        style={{
+                          gridTemplateColumns: `repeat(${activeTemplate.cols}, minmax(0, 1fr))`,
+                          gridTemplateRows: `repeat(${activeTemplate.rows}, minmax(0, 1fr))`,
+                        }}
+                      >
                       {Array.from({ length: activeTemplate.cols * activeTemplate.rows }).map(
                         (_, idx) => {
                           const cx = idx % activeTemplate.cols;
@@ -1457,6 +1568,7 @@ export const App: React.FC = () => {
                       </button>
                     </div>
                   )}
+                  </div>
                 </div>
               </div>
             ) : (
