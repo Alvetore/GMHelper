@@ -44,12 +44,44 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
   onStartResize,
   isDragging = false,
 }) => {
+  const cardSlotRef = useRef<HTMLDivElement | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
   const [hasOverflow, setHasOverflow] = useState(false);
 
   const isExpanded = (block.scrollExpanded ?? 0) > 0;
   const isCollapsed = Boolean(block.collapsed);
   const isFlipped = Boolean(block.flipped);
+  const isPseudo3D = surfaceStyle === 'tablet-3d';
+
+  const handle3DPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isPseudo3D || isExpanded || isFlipped || isDragging) return;
+    const el = cardSlotRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const px = (e.clientX - rect.left) / rect.width; // 0..1
+    const py = (e.clientY - rect.top) / rect.height; // 0..1
+    const tiltY = (px - 0.5) * 9; // subtle ±4.5deg
+    const tiltX = (0.5 - py) * 8; // subtle ±4deg
+    el.style.setProperty('--tilt-x', `${tiltX.toFixed(2)}deg`);
+    el.style.setProperty('--tilt-y', `${tiltY.toFixed(2)}deg`);
+    el.style.setProperty('--glare-x', `${(px * 100).toFixed(1)}%`);
+    el.style.setProperty('--glare-y', `${(py * 100).toFixed(1)}%`);
+  };
+
+  const reset3DTilt = () => {
+    const el = cardSlotRef.current;
+    if (!el) return;
+    el.style.setProperty('--tilt-x', '0deg');
+    el.style.setProperty('--tilt-y', '0deg');
+    el.style.setProperty('--glare-x', '50%');
+    el.style.setProperty('--glare-y', '18%');
+  };
+
+  useEffect(() => {
+    if (isExpanded || isFlipped || !isPseudo3D) {
+      reset3DTilt();
+    }
+  }, [isExpanded, isFlipped, isPseudo3D]);
 
   const backRule = block.backRuleId
     ? allRules.find((r) => r.id === block.backRuleId)
@@ -133,6 +165,7 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
 
   return (
     <div
+      ref={cardSlotRef}
       className={[
         'screen-card-slot',
         `surface-${surfaceStyle}`,
@@ -148,10 +181,15 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
         gridRow: `${block.y + 1} / span ${effectiveRowSpan}`,
         ['--extra-rows' as string]: isExpanded ? block.scrollExpanded ?? 2 : 0,
       }}
+      onPointerMove={isPseudo3D ? handle3DPointerMove : undefined}
+      onPointerLeave={isPseudo3D ? reset3DTilt : undefined}
     >
       <div className="tablet-flip-stage">
         {/* ================= FRONT FACE ================= */}
         <div className="tablet-face tablet-front">
+          {/* Dynamic torchlight sheen & extruded stone thickness rim for Pseudo-3D */}
+          {isPseudo3D && <div className="tablet-3d-glare" aria-hidden="true" />}
+          {isPseudo3D && <div className="tablet-3d-thickness" aria-hidden="true" />}
           {/* Stone Tablet Frame Corners */}
           <span className="stone-rivet tl" aria-hidden="true" />
           <span className="stone-rivet tr" aria-hidden="true" />

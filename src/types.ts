@@ -1,6 +1,6 @@
 export type AppMode = 'digital' | 'print';
 
-export type DigitalSurfaceStyle = 'hearthstone' | 'minimal' | 'parchment';
+export type DigitalSurfaceStyle = 'hearthstone' | 'tablet-3d' | 'minimal' | 'parchment';
 
 export type ColorThemeId =
   | 'obsidian-gold'

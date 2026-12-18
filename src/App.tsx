@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Box,
   Bug,
   Download,
   Edit3,
@@ -864,9 +865,10 @@ export const App: React.FC = () => {
                   sound.playUiTick();
                   setMode('print');
                 }}
+                title="Печатная ширма A4 / A5"
               >
                 <Printer size={14} />
-                <span>Печатная A4/A5</span>
+                <span>Печатная</span>
               </button>
             </div>
           </div>
@@ -874,6 +876,22 @@ export const App: React.FC = () => {
           <div className="top-bar-right">
             {mode === 'digital' && (
               <>
+                <button
+                  type="button"
+                  className={`icon-pill-btn ${activeTemplate?.surfaceStyle === 'tablet-3d' ? 'active' : ''}`}
+                  onClick={() => {
+                    sound.playStoneDrop();
+                    updateActiveTemplate((tpl) => ({
+                      ...tpl,
+                      surfaceStyle: tpl.surfaceStyle === 'tablet-3d' ? 'hearthstone' : 'tablet-3d',
+                    }));
+                  }}
+                  title="Переключить объёмный режим Псевдо-3D скрижалей"
+                >
+                  <Box size={15} />
+                  <span className="hide-sm">3D</span>
+                </button>
+
                 <button
                   type="button"
                   className={`icon-pill-btn ${!isEditMode ? 'active' : ''}`}
@@ -934,10 +952,11 @@ export const App: React.FC = () => {
                   {mode === 'digital' && (
                     <div className="theme-dropdown-surface">
                       <div className="theme-dropdown-title">Стиль блоков</div>
-                      <div className="surface-mini-row">
+                      <div className="surface-mini-row surface-mini-grid">
                         {(
                           [
                             ['hearthstone', 'Скрижали'],
+                            ['tablet-3d', 'Псевдо-3D'],
                             ['minimal', 'Минимал'],
                             ['parchment', 'Пергамент'],
                           ] as Array<[DigitalSurfaceStyle, string]>

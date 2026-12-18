@@ -122,9 +122,10 @@ textarea {
 
 .brand-text strong {
   font-family: var(--font-display);
-  font-size: 17px;
+  font-size: 16.5px;
   letter-spacing: 0.02em;
   color: #f3f0e8;
+  white-space: nowrap;
 }
 
 .brand-text small {
@@ -1367,6 +1368,9 @@ textarea {
 .surface-hearthstone .tablet-back-body .rc-subheading,
 .surface-hearthstone .tablet-back-body .rc-entry-title,
 .surface-hearthstone .tablet-back-body .rc-grid-list-title,
+.surface-tablet-3d .tablet-back-body .rc-subheading,
+.surface-tablet-3d .tablet-back-body .rc-entry-title,
+.surface-tablet-3d .tablet-back-body .rc-grid-list-title,
 .surface-minimal .tablet-back-body .rc-subheading,
 .surface-minimal .tablet-back-body .rc-entry-title,
 .surface-minimal .tablet-back-body .rc-grid-list-title {
@@ -1374,11 +1378,13 @@ textarea {
 }
 
 .surface-hearthstone .tablet-back-body .rc-en-tag,
+.surface-tablet-3d .tablet-back-body .rc-en-tag,
 .surface-minimal .tablet-back-body .rc-en-tag {
   color: #aeb7c7;
 }
 
 .surface-hearthstone .tablet-back-body .rc-table th,
+.surface-tablet-3d .tablet-back-body .rc-table th,
 .surface-minimal .tablet-back-body .rc-table th {
   background: rgba(255, 255, 255, 0.08);
   color: #f4f6fb;
@@ -1386,16 +1392,23 @@ textarea {
 }
 
 .surface-hearthstone .tablet-back-body .rc-table tbody tr:nth-child(even),
+.surface-tablet-3d .tablet-back-body .rc-table tbody tr:nth-child(even),
 .surface-minimal .tablet-back-body .rc-table tbody tr:nth-child(even) {
   background: rgba(255, 255, 255, 0.04);
 }
 
-.surface-hearthstone .tablet-back-body .glossary-kw.kw-condition { color: #6ee787; }
-.surface-hearthstone .tablet-back-body .glossary-kw.kw-action { color: #f0be63; }
-.surface-hearthstone .tablet-back-body .glossary-kw.kw-rule { color: #f48681; }
-.surface-hearthstone .tablet-back-body .glossary-kw.kw-spell { color: #c79cff; }
-.surface-hearthstone .tablet-back-body .glossary-kw.kw-item { color: #efb176; }
-.surface-hearthstone .tablet-back-body .glossary-kw.kw-mastery { color: #6de2dc; }
+.surface-hearthstone .tablet-back-body .glossary-kw.kw-condition,
+.surface-tablet-3d .tablet-back-body .glossary-kw.kw-condition { color: #6ee787; }
+.surface-hearthstone .tablet-back-body .glossary-kw.kw-action,
+.surface-tablet-3d .tablet-back-body .glossary-kw.kw-action { color: #f0be63; }
+.surface-hearthstone .tablet-back-body .glossary-kw.kw-rule,
+.surface-tablet-3d .tablet-back-body .glossary-kw.kw-rule { color: #f48681; }
+.surface-hearthstone .tablet-back-body .glossary-kw.kw-spell,
+.surface-tablet-3d .tablet-back-body .glossary-kw.kw-spell { color: #c79cff; }
+.surface-hearthstone .tablet-back-body .glossary-kw.kw-item,
+.surface-tablet-3d .tablet-back-body .glossary-kw.kw-item { color: #efb176; }
+.surface-hearthstone .tablet-back-body .glossary-kw.kw-mastery,
+.surface-tablet-3d .tablet-back-body .glossary-kw.kw-mastery { color: #6de2dc; }
 
 .surface-parchment .tablet-back-body {
   background: rgba(255, 250, 240, 0.75);
@@ -3459,4 +3472,217 @@ textarea {
   .show-sm-inline {
     display: inline;
   }
+}
+
+/* ==========================================================================
+   V5: PSEUDO-3D CHISELED STONE TABLETS (HEARTHSTONE / BG3 VOLUMETRIC UI)
+   ========================================================================== */
+.surface-mini-grid {
+  display: grid !important;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+/* Tabletop ambient torchlight stage */
+.digital-grid.style-tablet-3d {
+  gap: 22px 18px;
+  padding: 6px 4px 18px;
+}
+
+.digital-grid.style-tablet-3d .grid-guides-layer {
+  gap: 22px 18px;
+  inset: 6px 4px 18px;
+}
+
+.digital-grid.style-tablet-3d::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 65% 45% at 50% 15%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 70%),
+    radial-gradient(ellipse 80% 60% at 50% 100%, rgba(0, 0, 0, 0.6), transparent 65%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Individual 3D stone slab slot */
+.screen-card-slot.surface-tablet-3d {
+  perspective: 1100px;
+  --tilt-x: 0deg;
+  --tilt-y: 0deg;
+  --glare-x: 50%;
+  --glare-y: 18%;
+}
+
+.screen-card-slot.surface-tablet-3d .tablet-flip-stage {
+  transform: rotateX(var(--tilt-x)) rotateY(var(--tilt-y));
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.screen-card-slot.surface-tablet-3d:hover:not(.is-flipped):not(.is-scroll-unrolled) .tablet-flip-stage {
+  transform: translateY(-5px) rotateX(var(--tilt-x)) rotateY(var(--tilt-y)) scale(1.008);
+}
+
+.screen-card-slot.surface-tablet-3d.is-flipped .tablet-flip-stage {
+  transform: rotateY(180deg);
+  transition: transform 0.58s cubic-bezier(0.25, 0.9, 0.3, 1.05);
+}
+
+.screen-card-slot.surface-tablet-3d.is-scroll-unrolled .tablet-flip-stage {
+  transform: none !important;
+}
+
+/* Volumetric extruded stone slab face */
+.surface-tablet-3d .tablet-face {
+  padding: 8px 8px 9px;
+  border-radius: 13px;
+  background:
+    radial-gradient(circle at 18% 0%, rgba(255, 240, 208, 0.14), transparent 50%),
+    linear-gradient(168deg, #43495a 0%, #2c313f 28%, #1d212b 72%, #141720 100%);
+  border-top: 2px solid #6b7388;
+  border-left: 2px solid #4e5568;
+  border-right: 2px solid #2b303e;
+  border-bottom: 2px solid #161922;
+  /* Layered 3D extruded stone thickness skirt + deep grounded tabletop shadow */
+  box-shadow:
+    0 2px 0 #262b38,
+    0 4px 0 #1f232e,
+    0 6px 0 #181c25,
+    0 8px 0 #11141b,
+    0 10px 0 color-mix(in srgb, var(--accent) 34%, #090b10),
+    0 18px 28px rgba(0, 0, 0, 0.78),
+    0 28px 46px rgba(0, 0, 0, 0.55),
+    inset 0 2px 1px rgba(255, 246, 224, 0.18),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.55);
+  transition: box-shadow 0.22s ease, border-color 0.22s ease;
+}
+
+.surface-tablet-3d:hover:not(.is-scroll-unrolled) .tablet-front {
+  border-top-color: color-mix(in srgb, var(--accent) 68%, #778096);
+  box-shadow:
+    0 2px 0 #2a303e,
+    0 5px 0 #202531,
+    0 8px 0 #171b24,
+    0 11px 0 #10131a,
+    0 13px 0 color-mix(in srgb, var(--accent) 52%, #090b10),
+    0 24px 36px rgba(0, 0, 0, 0.82),
+    0 0 28px var(--accent-soft),
+    inset 0 2px 2px rgba(255, 246, 224, 0.26),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.55);
+}
+
+/* Embossed corner brass rivets */
+.surface-tablet-3d .stone-rivet {
+  display: block;
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 25%, #ffebb8 0%, #c89844 52%, #593e16 100%);
+  border: 1px solid rgba(20, 14, 6, 0.75);
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.85),
+    0 0 6px var(--accent-soft);
+  pointer-events: none;
+  z-index: 7;
+}
+.surface-tablet-3d .stone-rivet.tl { top: 5px; left: 5px; }
+.surface-tablet-3d .stone-rivet.tr { top: 5px; right: 5px; }
+.surface-tablet-3d .stone-rivet.bl { bottom: 5px; left: 5px; }
+.surface-tablet-3d .stone-rivet.br { bottom: 5px; right: 5px; }
+
+/* Dynamic moving torchlight specular glare */
+.tablet-3d-glare {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  pointer-events: none;
+  z-index: 6;
+  background: radial-gradient(
+    circle 210px at var(--glare-x, 50%) var(--glare-y, 18%),
+    rgba(255, 232, 184, 0.19),
+    rgba(255, 214, 142, 0.05) 45%,
+    transparent 74%
+  );
+  mix-blend-mode: screen;
+  opacity: 0.7;
+  transition: opacity 0.2s ease;
+}
+
+.screen-card-slot.surface-tablet-3d:hover .tablet-3d-glare {
+  opacity: 1;
+}
+
+.screen-card-slot.surface-tablet-3d.is-scroll-unrolled .tablet-3d-glare {
+  opacity: 0;
+}
+
+/* Chiseled gold-engraved inner bevel line */
+.tablet-3d-thickness {
+  position: absolute;
+  inset: 3px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  pointer-events: none;
+  z-index: 4;
+}
+
+/* Carved recessed header groove */
+.surface-tablet-3d .tablet-header {
+  padding: 5px 10px 7px;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.85);
+}
+
+.surface-tablet-3d .tablet-title {
+  color: #fcefd4;
+  letter-spacing: 0.03em;
+}
+
+/* Physically recessed parchment well carved into the stone tablet */
+.surface-tablet-3d .scroll-sheet {
+  border-radius: 7px;
+  border: 1.5px solid #96774c;
+  background:
+    linear-gradient(180deg, rgba(66, 44, 18, 0.24) 0%, transparent 18px),
+    linear-gradient(0deg, rgba(72, 48, 20, 0.2) 0%, transparent 22px),
+    radial-gradient(ellipse at 50% 45%, #fdf7ea 0%, #f5e9d1 100%);
+  box-shadow:
+    inset 0 4px 10px rgba(34, 20, 6, 0.34),
+    inset 0 0 0 1px rgba(255, 248, 232, 0.45),
+    0 1px 0 rgba(255, 240, 210, 0.14);
+}
+
+.surface-tablet-3d .scroll-sheet.scroll-sheet-unrolled {
+  box-shadow:
+    0 28px 54px rgba(0, 0, 0, 0.82),
+    0 0 0 2px var(--accent),
+    inset 0 4px 10px rgba(34, 20, 6, 0.28);
+}
+
+/* 3D Recessed Rune Plinths for Empty Cells in Pseudo-3D mode */
+.style-tablet-3d .empty-filler-tile {
+  border-radius: 13px;
+  box-shadow:
+    0 2px 0 #1f2430,
+    0 5px 0 #161a24,
+    0 8px 0 #0e1118,
+    0 16px 26px rgba(0, 0, 0, 0.68),
+    inset 0 4px 16px rgba(0, 0, 0, 0.72),
+    0 0 22px color-mix(in srgb, var(--rune-glow) 18%, transparent);
+  border-top: 1.5px solid color-mix(in srgb, var(--rune-glow) 44%, #4f576a);
+  border-left: 1.5px solid color-mix(in srgb, var(--rune-glow) 28%, #3c4252);
+  border-right: 1.5px solid #1e222e;
+  border-bottom: 1.5px solid #11141c;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.style-tablet-3d .empty-filler-tile:hover {
+  transform: translateY(-3px);
+  box-shadow:
+    0 3px 0 #232836,
+    0 7px 0 #181c26,
+    0 10px 0 #0f121a,
+    0 20px 34px rgba(0, 0, 0, 0.76),
+    inset 0 4px 18px rgba(0, 0, 0, 0.72),
+    0 0 32px color-mix(in srgb, var(--rune-glow) 34%, transparent);
 }
