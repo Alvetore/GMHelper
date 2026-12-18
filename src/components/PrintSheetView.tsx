@@ -136,9 +136,6 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
     }
   };
 
-  const scaledW = Math.round(fmt.paperWidthPx * effectiveZoom);
-  const scaledH = Math.round(fmt.paperHeightPx * effectiveZoom);
-
   return (
     <div className="print-workspace">
       <div className="print-controls-bar no-print">
@@ -236,16 +233,13 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
         className="print-sheet-scroller"
         onWheel={handleWheelZoom}
       >
-        <div
-          className="print-paper-stage"
-          style={{ width: scaledW, height: scaledH }}
-        >
+        <div className="print-paper-stage">
           <div
             className="print-paper"
             style={{
               width: fmt.paperWidthPx,
               height: fmt.paperHeightPx,
-              transform: `scale(${effectiveZoom})`,
+              zoom: effectiveZoom,
               ['--print-bg' as string]: theme.printBg,
               ['--print-heading' as string]: theme.headingColor,
               ['--print-stripe' as string]: theme.tableStripe,

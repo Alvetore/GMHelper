@@ -786,10 +786,7 @@ textarea {
 }
 
 .digital-grid {
-  position: absolute;
-  top: 0;
-  left: 0;
-  transform-origin: top left;
+  position: relative;
   display: grid;
   gap: 12px;
   box-sizing: border-box;
@@ -2048,10 +2045,7 @@ textarea {
 }
 
 .print-paper {
-  position: absolute;
-  top: 0;
-  left: 0;
-  transform-origin: top left;
+  position: relative;
   background: var(--print-bg, #ffffff);
   color: #1c1512;
   border-radius: 4px;
@@ -2599,6 +2593,7 @@ textarea {
 
   .print-paper {
     position: static !important;
+    zoom: 1 !important;
     transform: none !important;
     width: 100% !important;
     height: 100vh !important;
@@ -3546,13 +3541,14 @@ textarea {
   --glare-y: 18%;
 }
 
+/* Keep resting 3D tablets on crisp native subpixel rendering; apply 3D tilt only on hover! */
 .screen-card-slot.surface-tablet-3d .tablet-flip-stage {
-  transform: rotateX(var(--tilt-x)) rotateY(var(--tilt-y));
+  transform: none;
   transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .screen-card-slot.surface-tablet-3d:hover:not(.is-flipped):not(.is-scroll-unrolled) .tablet-flip-stage {
-  transform: translateY(-5px) rotateX(var(--tilt-x)) rotateY(var(--tilt-y)) scale(1.008);
+  transform: translateY(-5px) rotateX(var(--tilt-x)) rotateY(var(--tilt-y));
 }
 
 .screen-card-slot.surface-tablet-3d.is-flipped .tablet-flip-stage {

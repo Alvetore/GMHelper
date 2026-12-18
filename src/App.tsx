@@ -180,9 +180,13 @@ export const App: React.FC = () => {
     return modeTemplates.find((t) => t.id === targetId) ?? modeTemplates[0];
   }, [modeTemplates, activeTemplateIdByMode, mode]);
 
-  // Natural pixel canvas for the Digital GM Screen so it scales crisply at any zoom level
+  // Natural pixel canvas for the Digital GM Screen
   const digitalBoardNaturalW = (activeTemplate?.cols ?? 6) * 218;
   const digitalBoardNaturalH = (activeTemplate?.rows ?? 4) * 190;
+  const [digitalContainerSize, setDigitalContainerSize] = useState<{ w: number; h: number }>({
+    w: 1360,
+    h: 820,
+  });
 
   useLayoutEffect(() => {
     if (mode !== 'digital') return;
@@ -192,9 +196,11 @@ export const App: React.FC = () => {
     const recalc = () => {
       const availW = Math.max(260, el.clientWidth - 28);
       const availH = Math.max(240, el.clientHeight - 28);
+      setDigitalContainerSize({ w: availW, h: availH });
       const scaleW = availW / digitalBoardNaturalW;
       const scaleH = availH / digitalBoardNaturalH;
-      const nextFit = Math.max(0.32, Math.min(scaleW, scaleH, 1.35));
+      // Never upscale past 100% via zoom in auto-fit — instead let the grid expand natively at crisp 100%!
+      const nextFit = Math.max(0.35, Math.min(scaleW, scaleH, 1));
       setDigitalFitZoom(nextFit);
     };
 
@@ -207,6 +213,15 @@ export const App: React.FC = () => {
   const effectiveDigitalZoom =
     digitalZoomMode === 'fit' ? digitalFitZoom : digitalManualZoom;
   const digitalZoomPercent = Math.round(effectiveDigitalZoom * 100);
+
+  // When fit-zoom is 100% on a large monitor, expand the grid natively up to 1640px for razor-sharp fonts!
+  const isNativeFullFit = digitalZoomMode === 'fit' && digitalFitZoom >= 0.995;
+  const renderedBoardW = isNativeFullFit
+    ? Math.min(1640, Math.max(digitalBoardNaturalW, Math.floor(digitalContainerSize.w)))
+    : digitalBoardNaturalW;
+  const renderedBoardH = isNativeFullFit
+    ? Math.max(digitalBoardNaturalH, Math.floor(digitalContainerSize.h))
+    : digitalBoardNaturalH;
 
   const adjustDigitalZoom = useCallback(
     (delta: number) => {
@@ -1433,8 +1448,9 @@ export const App: React.FC = () => {
                 <div
                   className="digital-board-stage"
                   style={{
-                    width: Math.round(digitalBoardNaturalW * effectiveDigitalZoom),
-                    height: Math.round(digitalBoardNaturalH * effectiveDigitalZoom),
+                    width: renderedBoardW,
+                    height: renderedBoardH,
+                    zoom: isNativeFullFit ? undefined : effectiveDigitalZoom,
                   }}
                 >
                   <div
@@ -1445,9 +1461,8 @@ export const App: React.FC = () => {
                         : ''
                     }`}
                     style={{
-                      width: digitalBoardNaturalW,
-                      height: digitalBoardNaturalH,
-                      transform: `scale(${effectiveDigitalZoom})`,
+                      width: '100%',
+                      height: '100%',
                       gridTemplateColumns: `repeat(${activeTemplate.cols}, minmax(0, 1fr))`,
                       gridTemplateRows: `repeat(${activeTemplate.rows}, minmax(0, 1fr))`,
                     }}
