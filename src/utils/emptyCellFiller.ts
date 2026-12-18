@@ -296,30 +296,64 @@ export function resizeBlockWithPushDown(
   targetH: number,
   minRows = 4,
 ): { blocks: PlacedBlock[]; rows: number; blockedHorizontally: boolean } {
+  const cur = blocks.find((b) => b.instanceId === instanceId);
+  if (!cur) return { blocks, rows: minRows, blockedHorizontally: false };
+  const res = resizeRectWithPushDown(
+    blocks,
+    instanceId,
+    { x: cur.x, y: cur.y, w: targetW, h: targetH },
+    minRows,
+  );
+  return { blocks: res.blocks, rows: res.rows, blockedHorizontally: res.blocked };
+}
+
+/**
+ * 8-direction resize for Digital mode:
+ * - Blocks horizontal (E/W) or upward (N) expansion if it collides with another block.
+ * - Allows smooth downward (S/SE/SW) expansion by cascading blocks underneath downward and expanding rows.
+ */
+export function resizeRectWithPushDown(
+  blocks: PlacedBlock[],
+  instanceId: string,
+  targetRect: { x: number; y: number; w: number; h: number },
+  minRows = 4,
+): { blocks: PlacedBlock[]; rows: number; blocked: boolean } {
   const idx = blocks.findIndex((b) => b.instanceId === instanceId);
-  if (idx === -1) return { blocks, rows: minRows, blockedHorizontally: false };
+  if (idx === -1) return { blocks, rows: minRows, blocked: false };
 
   const current = blocks[idx];
+  const origH = current.collapsed ? 1 : current.h;
+  const origBottom = current.y + origH;
 
-  if (targetW > current.w) {
-    const horizontalConflict = blocks.some((b) => {
-      if (b.instanceId === instanceId) return false;
-      const bh = b.collapsed ? 1 : b.h;
-      const hitsNewWidth = b.x < current.x + targetW && b.x + b.w > current.x + current.w;
-      const sameRowBand = b.y < current.y + current.h && b.y + bh > current.y;
-      return hitsNewWidth && sameRowBand;
-    });
-    if (horizontalConflict) {
-      return { blocks, rows: minRows, blockedHorizontally: true };
+  // Check collisions with any non-pushable region (above origBottom, i.e. sideways or upward!)
+  const upperBandRect = {
+    x: targetRect.x,
+    y: targetRect.y,
+    w: targetRect.w,
+    h: Math.max(0, Math.min(targetRect.y + targetRect.h, origBottom) - targetRect.y),
+  };
+
+  if (upperBandRect.h > 0) {
+    const blockedUpper = hasCollisionWithOthers(blocks, upperBandRect, instanceId);
+    if (blockedUpper) {
+      return { blocks, rows: minRows, blocked: true };
     }
   }
 
   const nextBlocks = blocks.map((b) =>
     b.instanceId === instanceId
-      ? { ...b, w: targetW, h: targetH, scrollExpanded: 0 }
+      ? {
+          ...b,
+          x: targetRect.x,
+          y: targetRect.y,
+          w: targetRect.w,
+          h: targetRect.h,
+          scrollExpanded: 0,
+        }
       : { ...b },
   );
 
+  // Cascade push-down BFS for anything intersecting the newly extended bottom area
   const queue: string[] = [instanceId];
   let safety = 0;
   while (queue.length > 0 && safety < 200) {
@@ -347,7 +381,7 @@ export function resizeBlockWithPushDown(
     (max, b) => Math.max(max, b.y + (b.collapsed ? 1 : b.h)),
     minRows,
   );
-  return { blocks: nextBlocks, rows: Math.max(minRows, maxBottom), blockedHorizontally: false };
+  return { blocks: nextBlocks, rows: Math.max(minRows, maxBottom), blocked: false };
 }
 
 export function computeEmptyCellFillers(

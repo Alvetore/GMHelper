@@ -6,6 +6,7 @@ interface RuleContentViewProps {
   rule: RuleBlock;
   isPrint?: boolean;
   blockWidth?: number;
+  userImagesById?: Record<string, string>;
 }
 
 /**
@@ -152,11 +153,17 @@ const RichMarkdownBlock: React.FC<{ markdown: string; isPrint: boolean }> = ({
 };
 
 export const RuleContentView: React.FC<RuleContentViewProps> = React.memo(
-  ({ rule, isPrint = false, blockWidth = 2 }) => {
+  ({ rule, isPrint = false, blockWidth = 2, userImagesById }) => {
     const isThreeCol = blockWidth >= 5;
+    const isImageOnly =
+      rule.sections.length === 1 && rule.sections[0]?.type === 'image';
 
     return (
-      <div className={`rule-content ${isPrint ? 'rule-content-print' : ''}`}>
+      <div
+        className={`rule-content ${isPrint ? 'rule-content-print' : ''} ${
+          isImageOnly ? 'rule-content-image-only' : ''
+        }`}
+      >
         {rule.sections.map((section, sIdx) => {
           if (section.type === 'table') {
             return (
@@ -275,6 +282,31 @@ export const RuleContentView: React.FC<RuleContentViewProps> = React.memo(
                     )}
                   </>
                 )}
+              </div>
+            );
+          }
+
+          if (section.type === 'image') {
+            const resolvedSrc =
+              (section.imageId && userImagesById?.[section.imageId]) || section.src || '';
+            return (
+              <div
+                key={sIdx}
+                className={`rc-image-wrap ${section.fit === 'cover' ? 'fit-cover' : 'fit-contain'}`}
+              >
+                {resolvedSrc ? (
+                  <img
+                    src={resolvedSrc}
+                    alt={section.caption || rule.title}
+                    className="rc-image-el"
+                    draggable={false}
+                  />
+                ) : (
+                  <div className="rc-image-missing">
+                    Изображение не найдено в локальном хранилище этого браузера
+                  </div>
+                )}
+                {section.caption && <div className="rc-image-caption">{section.caption}</div>}
               </div>
             );
           }

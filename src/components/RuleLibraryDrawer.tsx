@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { BookOpen, Pencil, Plus, Search, Sparkles, Star, X } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { BookOpen, ImagePlus, Pencil, Plus, Search, Sparkles, Star, X } from 'lucide-react';
 import { RULE_CATEGORY_LABELS } from '../data/themes';
 import { RuleBlock, RuleCategory, RuleSource } from '../types';
 
@@ -20,6 +20,7 @@ interface RuleLibraryDrawerProps {
   onAddRule: (rule: RuleBlock) => void;
   onDragStartRule: (rule: RuleBlock, e: React.DragEvent) => void;
   onOpenCustomModal: () => void;
+  onUploadImageBlock: (file: File) => void;
   onEditCustomRule: (rule: RuleBlock) => void;
   onDeleteCustomRule: (ruleId: string) => void;
 }
@@ -35,12 +36,14 @@ export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
   onAddRule,
   onDragStartRule,
   onOpenCustomModal,
+  onUploadImageBlock,
   onEditCustomRule,
   onDeleteCustomRule,
 }) => {
   const [query, setQuery] = useState('');
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
   const [activeCategory, setActiveCategory] = useState<RuleCategory | 'all'>('all');
+  const imgInputRef = useRef<HTMLInputElement | null>(null);
 
   const isPageFull = occupancy.freeCells === 0;
 
@@ -194,6 +197,26 @@ export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
             <Sparkles size={15} />
             <span>Создать свой блок / таблицу</span>
           </button>
+          <button
+            type="button"
+            className="btn-upload-map-block"
+            onClick={() => imgInputRef.current?.click()}
+            title="Загрузить карту, портрет или схему с диска — сохранится локально в браузере как полноценный блок"
+          >
+            <ImagePlus size={15} />
+            <span>Загрузить карту / картинку</span>
+          </button>
+          <input
+            ref={imgInputRef}
+            type="file"
+            accept="image/*"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) onUploadImageBlock(f);
+            }}
+          />
         </div>
 
         <div className="library-list">

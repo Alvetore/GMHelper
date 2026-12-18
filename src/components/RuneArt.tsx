@@ -4,6 +4,7 @@ import { EmptyCellFiller } from '../types';
 interface RuneArtProps {
   filler: EmptyCellFiller;
   mode: 'stone' | 'minimal' | 'parchment' | 'print';
+  userImagesById?: Record<string, string>;
   onPickArt?: (filler: EmptyCellFiller) => void;
 }
 
@@ -124,7 +125,16 @@ export const RuneSvg: React.FC<{ runeId: string; w: number; h: number }> = ({ ru
   );
 };
 
-export const RuneArt: React.FC<RuneArtProps> = ({ filler, mode, onPickArt }) => {
+export const RuneArt: React.FC<RuneArtProps> = ({
+  filler,
+  mode,
+  userImagesById,
+  onPickArt,
+}) => {
+  const resolvedSketchSrc = filler.sketchSrc.startsWith('uimg:')
+    ? userImagesById?.[filler.sketchSrc.slice(5)] ?? ''
+    : filler.sketchSrc;
+  const isUserUpload = filler.sketchSrc.startsWith('uimg:');
   const isCarved = filler.displayMode === 'carved' && mode !== 'print';
   const effectiveMode =
     filler.displayMode === 'sketch'
@@ -141,7 +151,7 @@ export const RuneArt: React.FC<RuneArtProps> = ({ filler, mode, onPickArt }) => 
 
   return (
     <div
-      className={`empty-filler-tile filler-mode-${effectiveMode}`}
+      className={`empty-filler-tile filler-mode-${effectiveMode} ${isUserUpload ? 'is-user-upload' : ''}`}
       style={{
         gridColumn: `${filler.x + 1} / span ${filler.w}`,
         gridRow: `${filler.y + 1} / span ${filler.h}`,
@@ -154,26 +164,30 @@ export const RuneArt: React.FC<RuneArtProps> = ({ filler, mode, onPickArt }) => 
 
       {showSketchPrimary ? (
         <div className="filler-sketch-wrap">
-          <img
-            src={filler.sketchSrc}
-            alt={filler.label}
-            className="filler-sketch-img"
-            loading="lazy"
-            draggable={false}
-          />
+          {resolvedSketchSrc && (
+            <img
+              src={resolvedSketchSrc}
+              alt={filler.label}
+              className={`filler-sketch-img ${isUserUpload ? 'filler-user-photo' : ''}`}
+              loading="lazy"
+              draggable={false}
+            />
+          )}
           <span className="filler-variant-hint no-print">
             {filler.w}×{filler.h} · сменить арт
           </span>
         </div>
       ) : isCarved ? (
         <div className="filler-carved-wrap">
-          <img
-            src={filler.sketchSrc}
-            alt={filler.label}
-            className="filler-carved-img"
-            loading="lazy"
-            draggable={false}
-          />
+          {resolvedSketchSrc && (
+            <img
+              src={resolvedSketchSrc}
+              alt={filler.label}
+              className="filler-carved-img"
+              loading="lazy"
+              draggable={false}
+            />
+          )}
           <span className="filler-rune-caption">{filler.label}</span>
           <span className="filler-variant-hint no-print">
             {filler.w}×{filler.h} · сменить арт
@@ -181,14 +195,16 @@ export const RuneArt: React.FC<RuneArtProps> = ({ filler, mode, onPickArt }) => 
         </div>
       ) : (
         <div className="filler-rune-wrap">
-          <img
-            src={filler.sketchSrc}
-            alt=""
-            aria-hidden="true"
-            className="filler-stone-ghost-art"
-            loading="lazy"
-            draggable={false}
-          />
+          {resolvedSketchSrc && (
+            <img
+              src={resolvedSketchSrc}
+              alt=""
+              aria-hidden="true"
+              className="filler-stone-ghost-art"
+              loading="lazy"
+              draggable={false}
+            />
+          )}
           <RuneSvg runeId={filler.runeId} w={filler.w} h={filler.h} />
           <span className="filler-rune-caption">{filler.label}</span>
           <span className="filler-variant-hint no-print">выбрать арт / руну</span>

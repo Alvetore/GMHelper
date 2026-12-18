@@ -87,11 +87,31 @@ export interface GridListContentSection {
   }>;
 }
 
+export interface ImageContentSection {
+  type: 'image';
+  imageId?: string;
+  src?: string;
+  caption?: string;
+  fit?: 'contain' | 'cover';
+}
+
 export type RuleContentSection =
   | TableContentSection
   | EntriesContentSection
   | TextContentSection
-  | GridListContentSection;
+  | GridListContentSection
+  | ImageContentSection;
+
+export interface UserImageRecord {
+  id: string;
+  name: string;
+  dataUrl: string;
+  width: number;
+  height: number;
+  createdAt: number;
+}
+
+export type ResizeDirection = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 
 export interface RuleBlock {
   id: string;

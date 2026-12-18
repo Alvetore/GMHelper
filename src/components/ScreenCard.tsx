@@ -10,7 +10,7 @@ import {
   MoveHorizontal,
   MoveVertical,
 } from 'lucide-react';
-import { DigitalSurfaceStyle, PlacedBlock, RuleBlock } from '../types';
+import { DigitalSurfaceStyle, PlacedBlock, ResizeDirection, RuleBlock } from '../types';
 import { RuleContentView } from './RuleContentView';
 import { sound } from '../utils/sound';
 
@@ -18,6 +18,7 @@ interface ScreenCardProps {
   block: PlacedBlock;
   rule: RuleBlock;
   allRules: RuleBlock[];
+  userImagesById?: Record<string, string>;
   cols: number;
   rows: number;
   surfaceStyle: DigitalSurfaceStyle;
@@ -26,14 +27,26 @@ interface ScreenCardProps {
   onResizeBlock: (instanceId: string, nextW: number, nextH: number) => void;
   onRemove: (instanceId: string) => void;
   onStartDrag: (instanceId: string, e: React.PointerEvent) => void;
-  onStartResize: (instanceId: string, e: React.PointerEvent) => void;
+  onStartResize: (instanceId: string, dir: ResizeDirection, e: React.PointerEvent) => void;
   isDragging?: boolean;
 }
+
+const RESIZE_HANDLES: Array<{ dir: ResizeDirection; label: string }> = [
+  { dir: 'n', label: 'Тянуть вверх' },
+  { dir: 's', label: 'Тянуть вниз' },
+  { dir: 'e', label: 'Тянуть вправо' },
+  { dir: 'w', label: 'Тянуть влево' },
+  { dir: 'nw', label: 'Тянуть за верхний левый угол' },
+  { dir: 'ne', label: 'Тянуть за верхний правый угол' },
+  { dir: 'sw', label: 'Тянуть за нижний левый угол' },
+  { dir: 'se', label: 'Тянуть за нижний правый угол' },
+];
 
 export const ScreenCard: React.FC<ScreenCardProps> = ({
   block,
   rule,
   allRules,
+  userImagesById,
   cols,
   surfaceStyle,
   isEditMode,
@@ -258,7 +271,11 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
                 ref={scrollBodyRef}
                 className={`scroll-body ${isExpanded ? 'is-scrollable' : ''}`}
               >
-                <RuleContentView rule={rule} blockWidth={block.w} />
+                <RuleContentView
+                  rule={rule}
+                  blockWidth={block.w}
+                  userImagesById={userImagesById}
+                />
               </div>
 
               {/* Bottom Rolled Scroll Edge with Hanging Ribbon & Down Arrow */}
@@ -338,11 +355,17 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
                   <MoveVertical size={11} />+
                 </button>
               </div>
-              <div
-                className="tablet-resize-handle"
-                onPointerDown={(e) => onStartResize(block.instanceId, e)}
-                title="Потяните, чтобы изменить размер (1×1 … 6×4)"
-              />
+              {RESIZE_HANDLES.map(({ dir, label }) => (
+                <div
+                  key={dir}
+                  className={`resize-handle resize-${dir}`}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onStartResize(block.instanceId, dir, e);
+                  }}
+                  title={label}
+                />
+              ))}
             </>
           )}
         </div>
@@ -394,7 +417,7 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
 
           <div className="tablet-back-body">
             {backRule ? (
-              <RuleContentView rule={backRule} />
+              <RuleContentView rule={backRule} userImagesById={userImagesById} />
             ) : (
               <div className="back-details-content">
                 {rule.detailedBack ? (

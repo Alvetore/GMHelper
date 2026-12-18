@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
-import { Contrast, Image as ImageIcon, Shuffle, Sparkles, Trash2, X } from 'lucide-react';
-import { EmptyCellFiller, PlacedBlock } from '../types';
+import React, { useRef, useState } from 'react';
+import { Contrast, Image as ImageIcon, Shuffle, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { EmptyCellFiller, PlacedBlock, UserImageRecord } from '../types';
 import {
   ALL_RUNE_CATALOG,
   ALL_SKETCH_CATALOG,
@@ -15,9 +15,12 @@ interface ArtPickerModalProps {
   rows: number;
   blocks: PlacedBlock[];
   allFillers: EmptyCellFiller[];
+  userImages: UserImageRecord[];
   isDigitalMode: boolean;
   onClose: () => void;
   onSelect: (fillerId: string, patch: Partial<EmptyCellFiller>) => void;
+  onUploadImage: (file: File) => Promise<UserImageRecord | null>;
+  onDeleteUserImage: (imageId: string) => void;
   onRemoveFiller: (fillerId: string) => void;
 }
 
@@ -36,12 +39,17 @@ export const ArtPickerModal: React.FC<ArtPickerModalProps> = ({
   rows,
   blocks,
   allFillers,
+  userImages,
   isDigitalMode,
   onClose,
   onSelect,
+  onUploadImage,
+  onDeleteUserImage,
   onRemoveFiller,
 }) => {
-  const [tab, setTab] = useState<'recommended' | 'color' | 'bw' | 'runes'>('recommended');
+  const [tab, setTab] = useState<'recommended' | 'color' | 'bw' | 'mine' | 'runes'>('recommended');
+  const [uploading, setUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!filler) return null;
 
@@ -57,6 +65,36 @@ export const ArtPickerModal: React.FC<ArtPickerModalProps> = ({
       : tab === 'color'
         ? colorArts
         : bwArts;
+
+  const fullSheetFits = canPlaceFillerRect(
+    cols,
+    rows,
+    blocks,
+    allFillers,
+    { x: 0, y: 0, w: cols, h: rows },
+    filler.id,
+  );
+
+  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploading(true);
+    try {
+      const rec = await onUploadImage(file);
+      if (rec) {
+        onSelect(filler.id, {
+          sketchSrc: `uimg:${rec.id}`,
+          label: rec.name,
+          displayMode: isDigitalMode ? 'sketch' : 'auto',
+          delayMs: 0,
+        });
+        setTab('mine');
+      }
+    } finally {
+      setUploading(false);
+    }
+  };
 
   const handlePickRandom = () => {
     const pool = ALL_SKETCH_CATALOG.filter((s) => s.orientation === preferredOrientation);
@@ -77,7 +115,7 @@ export const ArtPickerModal: React.FC<ArtPickerModalProps> = ({
           <div>
             <h3>Выбор арта для ячейки {filler.w}×{filler.h}</h3>
             <small className="art-picker-sub">
-              Текущий: {filler.label} · {colorArts.length} акварельных · {bwArts.length} Ч/Б гравюр · {ALL_RUNE_CATALOG.length} рун
+              Текущий: {filler.label} · {colorArts.length} акварельных · {bwArts.length} Ч/Б · {userImages.length} своих
             </small>
           </div>
           <button type="button" className="icon-close" onClick={onClose} aria-label="Закрыть">
@@ -99,7 +137,7 @@ export const ArtPickerModal: React.FC<ArtPickerModalProps> = ({
               className={tab === 'bw' ? 'active' : ''}
               onClick={() => setTab('bw')}
             >
-              <Contrast size={13} /> Ч/Б гравюры ({bwArts.length})
+              <Contrast size={13} /> Ч/Б ({bwArts.length})
             </button>
             <button
               type="button"
@@ -107,6 +145,13 @@ export const ArtPickerModal: React.FC<ArtPickerModalProps> = ({
               onClick={() => setTab('color')}
             >
               <ImageIcon size={13} /> Акварель ({colorArts.length})
+            </button>
+            <button
+              type="button"
+              className={tab === 'mine' ? 'active' : ''}
+              onClick={() => setTab('mine')}
+            >
+              <Upload size={13} /> Мои ({userImages.length})
             </button>
             {isDigitalMode && (
               <button
@@ -120,7 +165,6 @@ export const ArtPickerModal: React.FC<ArtPickerModalProps> = ({
           </div>
 
           <div className="art-picker-subbar">
-            {/* Quick Art Size Selector */}
             <div className="art-size-row" title="Размер области арта в клетках">
               <span className="art-mini-label">Размер:</span>
               {SIZE_PRESETS.map(([sw, sh]) => {
@@ -152,6 +196,24 @@ export const ArtPickerModal: React.FC<ArtPickerModalProps> = ({
                   </button>
                 );
               })}
+              <button
+                type="button"
+                disabled={!fullSheetFits}
+                className={filler.w === cols && filler.h === rows ? 'active' : ''}
+                onClick={() =>
+                  onSelect(filler.id, {
+                    x: 0,
+                    y: 0,
+                    w: cols,
+                    h: rows,
+                    aspectKey: resolveAspectKey(cols, rows),
+                    delayMs: 0,
+                  })
+                }
+                title="Растянуть картинку или карту на весь лист (когда на листе нет блоков)"
+              >
+                Весь лист
+              </button>
             </div>
 
             {isDigitalMode && (
@@ -175,9 +237,9 @@ export const ArtPickerModal: React.FC<ArtPickerModalProps> = ({
                   type="button"
                   className={filler.displayMode === 'sketch' ? 'active' : ''}
                   onClick={() => onSelect(filler.id, { displayMode: 'sketch' })}
-                  title="Рисунок на светлой пергаментной вставке"
+                  title="Картинка в оригинальных цветах"
                 >
-                  На пергаменте
+                  Оригинал
                 </button>
                 <button
                   type="button"
@@ -191,65 +253,134 @@ export const ArtPickerModal: React.FC<ArtPickerModalProps> = ({
           </div>
         </div>
 
+        {/* Upload Bar for Custom Local Images / Maps */}
+        <div className="art-upload-strip">
+          <button
+            type="button"
+            className="btn-upload-local-img"
+            disabled={uploading}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Upload size={14} />
+            <span>
+              {uploading
+                ? 'Сохраняю в браузер…'
+                : 'Загрузить свою картинку или карту (сохранится локально)'}
+            </span>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            style={{ display: 'none' }}
+            onChange={handleFileSelected}
+          />
+        </div>
+
         <div className="art-picker-grid">
-          {tab === 'runes'
-            ? ALL_RUNE_CATALOG.map((rune) => {
-                const isSelected = filler.runeId === rune.id && filler.displayMode === 'rune';
+          {tab === 'mine' ? (
+            userImages.length === 0 ? (
+              <div className="art-empty-mine">
+                Вы ещё не загружали свои картинки. Нажмите кнопку выше, чтобы добавить карту
+                региона, портрет НИП или любой арт — он сохранится прямо в этом браузере!
+              </div>
+            ) : (
+              userImages.map((img) => {
+                const srcKey = `uimg:${img.id}`;
+                const isSelected = filler.sketchSrc === srcKey;
                 return (
-                  <button
-                    key={rune.id}
-                    type="button"
-                    className={`art-tile-choice rune-choice ${isSelected ? 'selected' : ''}`}
+                  <div
+                    key={img.id}
+                    className={`art-tile-choice user-img-tile ${isSelected ? 'selected' : ''}`}
                     onClick={() => {
                       onSelect(filler.id, {
-                        runeId: rune.id,
-                        label: rune.label,
-                        displayMode: 'rune',
+                        sketchSrc: srcKey,
+                        label: img.name,
+                        displayMode: isDigitalMode ? 'sketch' : 'auto',
                         delayMs: 0,
                       });
                       onClose();
                     }}
                   >
-                    <div className="art-choice-rune-preview">
-                      <RuneSvg runeId={rune.id} w={1} h={1} />
+                    <div className="art-choice-img-wrap user-photo-wrap">
+                      <img src={img.dataUrl} alt={img.name} loading="lazy" />
+                      <button
+                        type="button"
+                        className="user-img-del"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteUserImage(img.id);
+                        }}
+                        title="Удалить картинку из браузера"
+                      >
+                        <Trash2 size={11} />
+                      </button>
                     </div>
-                    <span>{rune.label}</span>
-                  </button>
+                    <span>{img.name}</span>
+                  </div>
                 );
               })
-            : sketchesToShow.map((art) => {
-                const isSelected = filler.sketchSrc === art.src;
-                return (
-                  <button
-                    key={art.id}
-                    type="button"
-                    className={`art-tile-choice ${isSelected ? 'selected' : ''}`}
-                    onClick={() => {
-                      onSelect(filler.id, {
-                        sketchSrc: art.src,
-                        label: art.label,
-                        displayMode: isDigitalMode
-                          ? filler.displayMode === 'sketch' || filler.displayMode === 'carved'
-                            ? filler.displayMode
-                            : art.style === 'bw'
-                              ? 'carved'
-                              : 'sketch'
-                          : 'auto',
-                        delayMs: 0,
-                      });
-                      onClose();
-                    }}
-                  >
-                    <div className="art-choice-img-wrap">
-                      <img src={art.src} alt={art.label} loading="lazy" />
-                      <em className={`art-style-tag ${art.style}`}>
-                        {art.style === 'bw' ? 'Ч/Б' : 'Акварель'}
-                      </em>
-                    </div>
-                    <span>{art.label}</span>
-                  </button>
-                );
-              })}
+            )
+          ) : tab === 'runes' ? (
+            ALL_RUNE_CATALOG.map((rune) => {
+              const isSelected = filler.runeId === rune.id && filler.displayMode === 'rune';
+              return (
+                <button
+                  key={rune.id}
+                  type="button"
+                  className={`art-tile-choice rune-choice ${isSelected ? 'selected' : ''}`}
+                  onClick={() => {
+                    onSelect(filler.id, {
+                      runeId: rune.id,
+                      label: rune.label,
+                      displayMode: 'rune',
+                      delayMs: 0,
+                    });
+                    onClose();
+                  }}
+                >
+                  <div className="art-choice-rune-preview">
+                    <RuneSvg runeId={rune.id} w={1} h={1} />
+                  </div>
+                  <span>{rune.label}</span>
+                </button>
+              );
+            })
+          ) : (
+            sketchesToShow.map((art) => {
+              const isSelected = filler.sketchSrc === art.src;
+              return (
+                <button
+                  key={art.id}
+                  type="button"
+                  className={`art-tile-choice ${isSelected ? 'selected' : ''}`}
+                  onClick={() => {
+                    onSelect(filler.id, {
+                      sketchSrc: art.src,
+                      label: art.label,
+                      displayMode: isDigitalMode
+                        ? filler.displayMode === 'sketch' || filler.displayMode === 'carved'
+                          ? filler.displayMode
+                          : art.style === 'bw'
+                            ? 'carved'
+                            : 'sketch'
+                        : 'auto',
+                      delayMs: 0,
+                    });
+                    onClose();
+                  }}
+                >
+                  <div className="art-choice-img-wrap">
+                    <img src={art.src} alt={art.label} loading="lazy" />
+                    <em className={`art-style-tag ${art.style}`}>
+                      {art.style === 'bw' ? 'Ч/Б' : 'Акварель'}
+                    </em>
+                  </div>
+                  <span>{art.label}</span>
+                </button>
+              );
+            })
+          )}
         </div>
 
         <div className="art-picker-footer">

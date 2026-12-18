@@ -29,8 +29,10 @@ import {
   EmptyCellFiller,
   PlacedBlock,
   PrintFormatId,
+  ResizeDirection,
   RuleBlock,
   ScreenTemplate,
+  UserImageRecord,
 } from './types';
 import {
   computeEmptyCellFillers,
@@ -42,7 +44,13 @@ import {
   hasOverlappingBlocks,
   reflowBlocksWithoutOverlap,
   resizeBlockWithPushDown,
+  resizeRectWithPushDown,
 } from './utils/emptyCellFiller';
+import {
+  deleteUserImageRecord,
+  importUserImageFile,
+  loadAllUserImages,
+} from './utils/userImages';
 import { createReferencePrintTemplates } from './data/presets';
 import { sound } from './utils/sound';
 import {
@@ -64,6 +72,7 @@ import { PrintSheetView } from './components/PrintSheetView';
 
 interface PointerOp {
   kind: 'drag' | 'resize';
+  resizeDir?: ResizeDirection;
   instanceId: string;
   startX: number;
   startY: number;
@@ -78,6 +87,7 @@ interface PointerOp {
 export const App: React.FC = () => {
   const [templates, setTemplates] = useState<ScreenTemplate[]>(() => loadTemplates());
   const [customRules, setCustomRules] = useState<RuleBlock[]>(() => loadCustomRules());
+  const [userImages, setUserImages] = useState<UserImageRecord[]>([]);
   const [mode, setMode] = useState<AppMode>('digital');
   const [activeTemplateIdByMode, setActiveTemplateIdByMode] = useState<Record<AppMode, string>>(
     () => {
@@ -137,6 +147,15 @@ export const App: React.FC = () => {
     sound.enabled = soundEnabled;
     saveSoundEnabled(soundEnabled);
   }, [soundEnabled]);
+
+  useEffect(() => {
+    loadAllUserImages().then(setUserImages).catch(() => {});
+  }, []);
+
+  const userImagesById = useMemo(
+    () => Object.fromEntries(userImages.map((img) => [img.id, img.dataUrl])),
+    [userImages],
+  );
 
   const allRules = useMemo(() => [...customRules, ...BUILTIN_RULES], [customRules]);
   const rulesById = useMemo(
@@ -292,7 +311,46 @@ export const App: React.FC = () => {
     [updateActiveTemplate],
   );
 
-  // Resize block: in Digital mode, growing height pushes lower blocks smoothly downward!
+  const handleResizeRect = useCallback(
+    (
+      instanceId: string,
+      targetRect: { x: number; y: number; w: number; h: number },
+    ) => {
+      if (!activeTemplate) return;
+      if (activeTemplate.mode === 'digital') {
+        const res = resizeRectWithPushDown(activeTemplate.blocks, instanceId, targetRect, 4);
+        if (res.blocked) {
+          sound.playUiTick();
+          showToast('В этом направлении уже находится другой блок');
+          return;
+        }
+        updateActiveTemplate((tpl) => ({
+          ...tpl,
+          blocks: res.blocks,
+          rows: res.rows,
+          fillers: [],
+          sealed: false,
+        }));
+      } else {
+        const conflict = hasCollisionWithOthers(activeTemplate.blocks, targetRect, instanceId);
+        if (conflict) {
+          sound.playUiTick();
+          showToast('Эта область листа уже занята другим блоком');
+          return;
+        }
+        handleUpdateBlock(instanceId, {
+          x: targetRect.x,
+          y: targetRect.y,
+          w: targetRect.w,
+          h: targetRect.h,
+          scrollExpanded: 0,
+        });
+      }
+    },
+    [activeTemplate, handleUpdateBlock, showToast, updateActiveTemplate],
+  );
+
+  // Resize block via +/- buttons: in Digital mode, growing height pushes lower blocks smoothly downward!
   const handleResizeBlock = useCallback(
     (instanceId: string, nextW: number, nextH: number) => {
       if (!activeTemplate) return;
@@ -319,20 +377,81 @@ export const App: React.FC = () => {
       } else {
         const block = activeTemplate.blocks.find((b) => b.instanceId === instanceId);
         if (!block) return;
-        const conflict = hasCollisionWithOthers(
-          activeTemplate.blocks,
-          { x: block.x, y: block.y, w: nextW, h: nextH },
-          instanceId,
-        );
-        if (conflict) {
-          sound.playUiTick();
-          showToast('Эта область листа уже занята другим блоком');
-          return;
-        }
-        handleUpdateBlock(instanceId, { w: nextW, h: nextH, scrollExpanded: 0 });
+        handleResizeRect(instanceId, { x: block.x, y: block.y, w: nextW, h: nextH });
       }
     },
-    [activeTemplate, handleUpdateBlock, showToast, updateActiveTemplate],
+    [activeTemplate, handleResizeRect, showToast, updateActiveTemplate],
+  );
+
+  // Upload a user image to IndexedDB (shared between Art Picker and Map/Image Blocks)
+  const handleUploadUserImage = useCallback(
+    async (file: File): Promise<UserImageRecord | null> => {
+      try {
+        const record = await importUserImageFile(file);
+        setUserImages((prev) => [record, ...prev]);
+        sound.playRuneChime();
+        showToast(`Картинка «${record.name}» сохранена локально в браузере`);
+        return record;
+      } catch {
+        showToast('Не удалось загрузить картинку. Попробуйте другой файл (JPG/PNG/WebP).');
+        return null;
+      }
+    },
+    [showToast],
+  );
+
+  const handleDeleteUserImage = useCallback(
+    (imageId: string) => {
+      deleteUserImageRecord(imageId).catch(() => {});
+      setUserImages((prev) => prev.filter((img) => img.id !== imageId));
+      // Clean fillers referencing the deleted image
+      setTemplates((prev) =>
+        prev.map((t) => ({
+          ...t,
+          fillers: t.fillers.filter((f) => f.sketchSrc !== `uimg:${imageId}`),
+        })),
+      );
+      showToast('Картинка удалена из локального хранилища');
+    },
+    [showToast],
+  );
+
+  // Upload a map/image directly as a movable, resizable RuleBlock (full-sheet if sheet is blank!)
+  const handleUploadImageBlock = useCallback(
+    async (file: File) => {
+      const record = await handleUploadUserImage(file);
+      if (!record || !activeTemplate) return;
+
+      const isBlankSheet = activeTemplate.blocks.length === 0;
+      const defaultW = isBlankSheet ? activeTemplate.cols : Math.min(3, activeTemplate.cols);
+      const defaultH = isBlankSheet ? activeTemplate.rows : Math.min(2, activeTemplate.rows);
+
+      const newRule: RuleBlock = {
+        id: `imgblock-${record.id}`,
+        title: record.name,
+        source: 'Свой блок',
+        categories: ['exploration', 'gm-tools'],
+        isCustom: true,
+        defaultSize: { w: defaultW, h: defaultH },
+        sections: [
+          {
+            type: 'image',
+            imageId: record.id,
+            fit: 'contain',
+          },
+        ],
+        detailedBack: {
+          title: `Заметки к карте «${record.name}»`,
+          paragraphs: [
+            'На оборотной стороне можно записывать секреты, ловушки, Сл проверок и названия локаций.',
+          ],
+        },
+      };
+
+      setCustomRules((prev) => [newRule, ...prev]);
+      handleAddRule(newRule);
+    },
+    [activeTemplate, handleAddRule, handleUploadUserImage],
   );
 
   // Magic "Создать ширму" empty-cell filler trigger!
@@ -446,9 +565,14 @@ export const App: React.FC = () => {
     [updateActiveTemplate],
   );
 
-  // Pointer-based drag & resize for placed blocks
+  // Pointer-based drag & 8-direction resize for placed blocks
   const startPointerOp = useCallback(
-    (kind: 'drag' | 'resize', instanceId: string, e: React.PointerEvent) => {
+    (
+      kind: 'drag' | 'resize',
+      instanceId: string,
+      e: React.PointerEvent,
+      resizeDir: ResizeDirection = 'se',
+    ) => {
       if (!activeTemplate || !gridRef.current) return;
       const block = activeTemplate.blocks.find((b) => b.instanceId === instanceId);
       if (!block) return;
@@ -462,6 +586,7 @@ export const App: React.FC = () => {
 
       pointerOpRef.current = {
         kind,
+        resizeDir,
         instanceId,
         startX: e.clientX,
         startY: e.clientY,
@@ -508,31 +633,51 @@ export const App: React.FC = () => {
           invalid,
         });
       } else {
-        const nw = Math.max(1, Math.min(activeTemplate.cols - op.origX, op.origW + dx));
-        const maxH = activeTemplate.mode === 'digital' ? 6 : activeTemplate.rows - op.origY;
-        const nh = Math.max(1, Math.min(maxH, op.origH + dy));
+        const dir = op.resizeDir ?? 'se';
+        let nx = op.origX;
+        let ny = op.origY;
+        let nw = op.origW;
+        let nh = op.origH;
+
+        const origRight = op.origX + op.origW;
+        const origBottom = op.origY + op.origH;
+
+        if (dir.includes('e')) {
+          nw = Math.max(1, Math.min(activeTemplate.cols - op.origX, op.origW + dx));
+        }
+        if (dir.includes('w')) {
+          nx = Math.max(0, Math.min(origRight - 1, op.origX + dx));
+          nw = origRight - nx;
+        }
+        if (dir.includes('s')) {
+          const maxH = activeTemplate.mode === 'digital' ? 8 : activeTemplate.rows - op.origY;
+          nh = Math.max(1, Math.min(maxH, op.origH + dy));
+        }
+        if (dir.includes('n')) {
+          ny = Math.max(0, Math.min(origBottom - 1, op.origY + dy));
+          nh = origBottom - ny;
+        }
+
         let invalid = false;
         if (activeTemplate.mode === 'digital') {
-          // Digital resize pushes lower blocks down; only horizontal widening into a neighbor is blocked
-          const preview = resizeBlockWithPushDown(
+          const preview = resizeRectWithPushDown(
             activeTemplate.blocks,
             op.instanceId,
-            nw,
-            nh,
+            { x: nx, y: ny, w: nw, h: nh },
             4,
           );
-          invalid = preview.blockedHorizontally;
+          invalid = preview.blocked;
         } else {
           invalid = hasCollisionWithOthers(
             activeTemplate.blocks,
-            { x: op.origX, y: op.origY, w: nw, h: nh },
+            { x: nx, y: ny, w: nw, h: nh },
             op.instanceId,
           );
         }
         setDragGhost({
           instanceId: op.instanceId,
-          x: op.origX,
-          y: op.origY,
+          x: nx,
+          y: ny,
           w: nw,
           h: nh,
           invalid,
@@ -560,7 +705,12 @@ export const App: React.FC = () => {
           if (changed) {
             sound.playStoneDrop();
             if (op.kind === 'resize') {
-              handleResizeBlock(current.instanceId, current.w, current.h);
+              handleResizeRect(current.instanceId, {
+                x: current.x,
+                y: current.y,
+                w: current.w,
+                h: current.h,
+              });
             } else {
               handleUpdateBlock(current.instanceId, {
                 x: current.x,
@@ -582,7 +732,7 @@ export const App: React.FC = () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
     };
-  }, [activeTemplate, handleResizeBlock, handleUpdateBlock, showToast]);
+  }, [activeTemplate, handleResizeRect, handleUpdateBlock, showToast]);
 
   // HTML5 drag-and-drop from the left library drawer onto the grid
   const handleDragStartLibraryRule = (rule: RuleBlock, e: React.DragEvent) => {
@@ -1173,6 +1323,7 @@ export const App: React.FC = () => {
                 setEditingCustomRule(null);
                 setIsCustomModalOpen(true);
               }}
+              onUploadImageBlock={handleUploadImageBlock}
               onEditCustomRule={(r) => {
                 setEditingCustomRule(r);
                 setIsCustomModalOpen(true);
@@ -1256,6 +1407,7 @@ export const App: React.FC = () => {
                             ? 'minimal'
                             : 'stone'
                       }
+                      userImagesById={userImagesById}
                       onPickArt={handlePickFillerArt}
                     />
                   ))}
@@ -1270,6 +1422,7 @@ export const App: React.FC = () => {
                         block={block}
                         rule={rule}
                         allRules={allRules}
+                        userImagesById={userImagesById}
                         cols={activeTemplate.cols}
                         rows={activeTemplate.rows}
                         surfaceStyle={activeTemplate.surfaceStyle}
@@ -1278,7 +1431,7 @@ export const App: React.FC = () => {
                         onResizeBlock={handleResizeBlock}
                         onRemove={handleRemoveBlock}
                         onStartDrag={(id, e) => startPointerOp('drag', id, e)}
-                        onStartResize={(id, e) => startPointerOp('resize', id, e)}
+                        onStartResize={(id, dir, e) => startPointerOp('resize', id, e, dir)}
                         isDragging={dragGhost?.instanceId === block.instanceId}
                       />
                     );
@@ -1310,6 +1463,7 @@ export const App: React.FC = () => {
                 <PrintSheetView
                   template={activeTemplate}
                   rulesById={rulesById}
+                  userImagesById={userImagesById}
                   onChangeFormat={handleChangePrintFormat}
                   onTidyLayout={handleTidyPrintLayout}
                   onUpdateBlock={handleUpdateBlock}
@@ -1319,7 +1473,7 @@ export const App: React.FC = () => {
                   onAddArtAtCell={handleAddArtAtCell}
                   onPickFillerArt={handlePickFillerArt}
                   onStartDrag={(id, e) => startPointerOp('drag', id, e)}
-                  onStartResize={(id, e) => startPointerOp('resize', id, e)}
+                  onStartResize={(id, dir, e) => startPointerOp('resize', id, e, dir)}
                   dragGhost={dragGhost}
                   gridRef={gridRef}
                   onDropLibraryRule={handleDropLibraryRule}
@@ -1347,9 +1501,12 @@ export const App: React.FC = () => {
           rows={activeTemplate?.rows ?? 4}
           blocks={activeTemplate?.blocks ?? []}
           allFillers={activeTemplate?.fillers ?? []}
+          userImages={userImages}
           isDigitalMode={mode === 'digital'}
           onClose={() => setPickingFillerId(null)}
           onSelect={handleUpdateFiller}
+          onUploadImage={handleUploadUserImage}
+          onDeleteUserImage={handleDeleteUserImage}
           onRemoveFiller={handleRemoveFiller}
         />
 

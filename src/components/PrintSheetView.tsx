@@ -13,7 +13,14 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { COLOR_THEMES, PRINT_FORMATS } from '../data/themes';
-import { EmptyCellFiller, PlacedBlock, PrintFormatId, RuleBlock, ScreenTemplate } from '../types';
+import {
+  EmptyCellFiller,
+  PlacedBlock,
+  PrintFormatId,
+  ResizeDirection,
+  RuleBlock,
+  ScreenTemplate,
+} from '../types';
 import { RuleContentView } from './RuleContentView';
 import { RuneArt } from './RuneArt';
 import { sound } from '../utils/sound';
@@ -21,6 +28,7 @@ import { sound } from '../utils/sound';
 interface PrintSheetViewProps {
   template: ScreenTemplate;
   rulesById: Record<string, RuleBlock>;
+  userImagesById?: Record<string, string>;
   onChangeFormat: (fmt: PrintFormatId) => void;
   onTidyLayout: () => void;
   onUpdateBlock: (instanceId: string, patch: Partial<PlacedBlock>) => void;
@@ -30,15 +38,18 @@ interface PrintSheetViewProps {
   onAddArtAtCell: (x: number, y: number) => void;
   onPickFillerArt: (filler: EmptyCellFiller) => void;
   onStartDrag: (instanceId: string, e: React.PointerEvent) => void;
-  onStartResize: (instanceId: string, e: React.PointerEvent) => void;
+  onStartResize: (instanceId: string, dir: ResizeDirection, e: React.PointerEvent) => void;
   dragGhost: { x: number; y: number; w: number; h: number; invalid?: boolean } | null;
   gridRef: React.RefObject<HTMLDivElement | null>;
   onDropLibraryRule: (e: React.DragEvent) => void;
 }
 
+const PRINT_RESIZE_DIRS: ResizeDirection[] = ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se'];
+
 export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
   template,
   rulesById,
+  userImagesById,
   onChangeFormat,
   onTidyLayout,
   onUpdateBlock,
@@ -296,6 +307,7 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
                   key={filler.id}
                   filler={filler}
                   mode="print"
+                  userImagesById={userImagesById}
                   onPickArt={onPickFillerArt}
                 />
               ))}
@@ -373,13 +385,24 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
                       </div>
                     </div>
                     <div className="print-block-body">
-                      <RuleContentView rule={rule} isPrint blockWidth={block.w} />
+                      <RuleContentView
+                        rule={rule}
+                        isPrint
+                        blockWidth={block.w}
+                        userImagesById={userImagesById}
+                      />
                     </div>
-                    <div
-                      className="print-resize-handle no-print"
-                      onPointerDown={(e) => onStartResize(block.instanceId, e)}
-                      title="Изменить размер блока"
-                    />
+                    {PRINT_RESIZE_DIRS.map((dir) => (
+                      <div
+                        key={dir}
+                        className={`resize-handle print-rh resize-${dir} no-print`}
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          onStartResize(block.instanceId, dir, e);
+                        }}
+                        title="Потяните, чтобы изменить размер блока"
+                      />
+                    ))}
                   </div>
                 );
               })}
