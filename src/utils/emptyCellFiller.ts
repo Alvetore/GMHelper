@@ -389,6 +389,7 @@ export function computeEmptyCellFillers(
   rows: number,
   blocks: PlacedBlock[],
   seedOffset = 0,
+  userImagePool: Array<{ id: string; name: string }> = [],
 ): EmptyCellFiller[] {
   const { matrix: occupied } = computeGridOccupancy(cols, rows, blocks);
 
@@ -410,6 +411,16 @@ export function computeEmptyCellFillers(
     }
   };
 
+  const rotate = <T,>(arr: T[], shift: number): T[] => {
+    if (arr.length === 0) return [];
+    const s = ((shift % arr.length) + arr.length) % arr.length;
+    return [...arr.slice(s), ...arr.slice(0, s)];
+  };
+
+  // Track used sketches & runes across the entire sheet so NO duplicate art ever appears!
+  const usedSketchSrcs = new Set<string>();
+  const usedRuneIds = new Set<string>();
+
   const fillers: EmptyCellFiller[] = [];
   let idx = 0;
 
@@ -421,9 +432,40 @@ export function computeEmptyCellFillers(
         if (canPlace(x, y, sw, sh)) {
           markPlaced(x, y, sw, sh);
           const aspectKey = resolveAspectKey(sw, sh);
-          const variants = ART_VARIANTS_BY_ASPECT[aspectKey];
-          const variantIndex = (idx + seedOffset) % variants.length;
-          const variant = variants[variantIndex];
+          const orientation: 'square' | 'wide' | 'tall' =
+            sw > sh ? 'wide' : sh > sw ? 'tall' : 'square';
+
+          // Build prioritized candidate list: orientation-matched sketches first, then others + user arts
+          const preferred = rotate(
+            ALL_SKETCH_CATALOG.filter((s) => s.orientation === orientation).map((s) => ({
+              src: s.src,
+              label: s.label,
+            })),
+            seedOffset * 3 + idx,
+          );
+          const fallbackBuiltins = rotate(
+            ALL_SKETCH_CATALOG.filter((s) => s.orientation !== orientation).map((s) => ({
+              src: s.src,
+              label: s.label,
+            })),
+            seedOffset + idx,
+          );
+          const userCandidates = rotate(
+            userImagePool.map((u) => ({ src: `uimg:${u.id}`, label: u.name })),
+            seedOffset + idx,
+          );
+
+          const allSketchCandidates = [...preferred, ...userCandidates, ...fallbackBuiltins];
+          const chosenSketch =
+            allSketchCandidates.find((c) => !usedSketchSrcs.has(c.src)) ??
+            allSketchCandidates[0];
+          usedSketchSrcs.add(chosenSketch.src);
+
+          const rotatedRunes = rotate(ALL_RUNE_CATALOG, seedOffset * 2 + idx);
+          const chosenRune =
+            rotatedRunes.find((r) => !usedRuneIds.has(r.id)) ?? rotatedRunes[0];
+          usedRuneIds.add(chosenRune.id);
+
           fillers.push({
             id: `filler-${x}-${y}-${sw}x${sh}-${Date.now()}-${idx}`,
             x,
@@ -431,11 +473,11 @@ export function computeEmptyCellFillers(
             w: sw,
             h: sh,
             aspectKey,
-            variantIndex,
-            runeId: variant.runeId,
-            sketchSrc: variant.sketchSrc,
-            label: variant.label,
-            delayMs: idx * 130,
+            variantIndex: idx,
+            runeId: chosenRune.id,
+            sketchSrc: chosenSketch.src,
+            label: chosenSketch.label,
+            delayMs: idx * 120,
           });
           idx++;
           break;

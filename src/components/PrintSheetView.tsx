@@ -218,10 +218,10 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
             type="button"
             className="btn-seal-magic"
             onClick={onSealScreen}
-            title="Заполнить пустые ячейки акварельными иллюстрациями в стиле D&D 5e24"
+            title="Автоматически заполнить ВСЕ пустые ячейки уникальными артами без повторов"
           >
             <Sparkles size={15} />
-            <span>{template.sealed ? 'Обновить арты' : 'Создать ширму'}</span>
+            <span>{template.sealed ? 'Перемешать арты' : 'Заполнить артами'}</span>
           </button>
 
           <button type="button" className="btn-print-export" onClick={handlePrint}>

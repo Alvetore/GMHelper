@@ -76,16 +76,20 @@ export const ArtPickerModal: React.FC<ArtPickerModalProps> = ({
   );
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files ?? []);
     e.target.value = '';
-    if (!file) return;
+    if (files.length === 0) return;
     setUploading(true);
     try {
-      const rec = await onUploadImage(file);
-      if (rec) {
+      let lastUploaded: UserImageRecord | null = null;
+      for (const file of files) {
+        const rec = await onUploadImage(file);
+        if (rec) lastUploaded = rec;
+      }
+      if (lastUploaded) {
         onSelect(filler.id, {
-          sketchSrc: `uimg:${rec.id}`,
-          label: rec.name,
+          sketchSrc: `uimg:${lastUploaded.id}`,
+          label: lastUploaded.name,
           displayMode: isDigitalMode ? 'sketch' : 'auto',
           delayMs: 0,
         });
@@ -253,7 +257,7 @@ export const ArtPickerModal: React.FC<ArtPickerModalProps> = ({
           </div>
         </div>
 
-        {/* Upload Bar for Custom Local Images / Maps */}
+        {/* Upload Bar for Custom Local Images / Maps / Arts (supports multiple files) */}
         <div className="art-upload-strip">
           <button
             type="button"
@@ -264,14 +268,15 @@ export const ArtPickerModal: React.FC<ArtPickerModalProps> = ({
             <Upload size={14} />
             <span>
               {uploading
-                ? 'Сохраняю в браузер…'
-                : 'Загрузить свою картинку или карту (сохранится локально)'}
+                ? 'Сохраняю арты в браузер…'
+                : 'Загрузить свои арты или карту (можно сразу несколько, сохранятся локально)'}
             </span>
           </button>
           <input
             ref={fileInputRef}
             type="file"
             accept="image/*"
+            multiple
             style={{ display: 'none' }}
             onChange={handleFileSelected}
           />

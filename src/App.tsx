@@ -454,7 +454,7 @@ export const App: React.FC = () => {
     [activeTemplate, handleAddRule, handleUploadUserImage],
   );
 
-  // Magic "Создать ширму" empty-cell filler trigger!
+  // Magic "Заполнить артами" empty-cell filler trigger (strictly unique arts & runes!)
   const handleSealScreen = useCallback(() => {
     if (!activeTemplate) return;
     const nextSeed = sealSeed + 1;
@@ -464,6 +464,7 @@ export const App: React.FC = () => {
       activeTemplate.rows,
       activeTemplate.blocks,
       nextSeed,
+      userImages.map((u) => ({ id: u.id, name: u.name })),
     );
 
     sound.playSealScreen(fillers.length);
@@ -478,11 +479,11 @@ export const App: React.FC = () => {
     } else {
       showToast(
         mode === 'digital'
-          ? `Ширма создана! Проявлено рун и барельефов: ${fillers.length} (кликните по руне для смены узора)`
-          : `Лист оформлен! Добавлено акварельных артов в пустые зоны: ${fillers.length}`,
+          ? `Заполнено пустых зон: ${fillers.length} (без повторов! Кликните по арту для выбора своего)`
+          : `Лист заполнен уникальными артами: ${fillers.length} (без повторов, кликните для смены)`,
       );
     }
-  }, [activeTemplate, sealSeed, mode, updateActiveTemplate, showToast]);
+  }, [activeTemplate, sealSeed, mode, userImages, updateActiveTemplate, showToast]);
 
   const handlePickFillerArt = useCallback((filler: EmptyCellFiller) => {
     sound.playUiTick();
@@ -1073,10 +1074,10 @@ export const App: React.FC = () => {
                   type="button"
                   className="btn-seal-magic"
                   onClick={handleSealScreen}
-                  title="Магически заполнить все пустые ячейки рунами и артами"
+                  title="Автоматически заполнить ВСЕ пустые ячейки уникальными артами и рунами без повторов"
                 >
                   <Sparkles size={15} />
-                  <span>{activeTemplate?.sealed ? 'Новые руны' : 'Создать ширму'}</span>
+                  <span>{activeTemplate?.sealed ? 'Перемешать арты' : 'Заполнить артами'}</span>
                 </button>
               </>
             )}
