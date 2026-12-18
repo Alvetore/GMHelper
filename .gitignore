@@ -4,6 +4,16 @@ dist/
 *.local
 *.tsbuildinfo
 
+# Tauri & Android build artifacts
+src-tauri/target/
+android/build/
+android/app/build/
+android/.gradle/
+android/local.properties
+android/app/src/main/assets/public/
+*.keystore
+*.jks
+
 # Reference screenshots (not part of the public repo)
 references/
 

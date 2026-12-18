@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Скрижаль Мастера</string>
+    <string name="title_activity_main">Скрижаль Мастера</string>
+    <string name="package_name">com.alvetore.gmhelper</string>
+    <string name="custom_url_scheme">com.alvetore.gmhelper</string>
+</resources>
