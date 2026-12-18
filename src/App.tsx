@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Bug,
   Download,
   Edit3,
   Eye,
+  Heart,
   ImagePlus,
   Layers,
   Monitor,
@@ -1331,6 +1333,31 @@ export const App: React.FC = () => {
           onSelect={handleUpdateFiller}
           onRemoveFiller={handleRemoveFiller}
         />
+
+        {/* Floating Support & Feedback Dock (hidden on print) */}
+        <div className="community-dock no-print">
+          <a
+            href="https://t.me/AlvetorChat"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="community-btn community-bug"
+            title="Сообщить об ошибке или предложить идею в Telegram-чате"
+          >
+            <Bug size={14} />
+            <span className="hide-sm">Нашёл ошибку / Что-то поломалось</span>
+            <span className="show-sm-inline">Ошибка?</span>
+          </a>
+          <a
+            href="https://boosty.to/alvetor"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="community-btn community-boosty"
+            title="Поддержать развитие Скрижали Мастера на Boosty"
+          >
+            <Heart size={14} />
+            <span>Поддержать</span>
+          </a>
+        </div>
 
         {/* Floating Toast */}
         {toast && <div className="toast-banner no-print">{toast}</div>}
