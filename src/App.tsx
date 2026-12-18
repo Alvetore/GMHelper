@@ -24,7 +24,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { BUILTIN_RULES } from './data/rules';
-import { COLOR_THEMES, MAX_TEMPLATES_PER_MODE, PRINT_FORMATS } from './data/themes';
+import { COLOR_THEMES, PRINT_FORMATS } from './data/themes';
 import {
   AppMode,
   ColorThemeId,
@@ -808,12 +808,8 @@ export const App: React.FC = () => {
     handleAddRule(rule, { x: col, y: row });
   };
 
-  // Template management (up to 5 per mode)
+  // Template management (unlimited templates per mode)
   const handleCreateTemplate = () => {
-    if (modeTemplates.length >= MAX_TEMPLATES_PER_MODE) {
-      showToast(`Достигнут лимит: до ${MAX_TEMPLATES_PER_MODE} шаблонов в этом режиме.`);
-      return;
-    }
     sound.playUiTick();
     const id = `${mode}-tpl-${Date.now()}`;
     const newTpl: ScreenTemplate = {
@@ -995,14 +991,7 @@ export const App: React.FC = () => {
             return [...fresh, ...prev];
           });
         }
-        if (modeTemplates.length >= MAX_TEMPLATES_PER_MODE) {
-          // Replace active template if already at 5
-          setTemplates((prev) =>
-            prev.map((t) => (t.id === activeTemplate.id ? imported : t)),
-          );
-        } else {
-          setTemplates((prev) => [...prev, imported]);
-        }
+        setTemplates((prev) => [...prev, imported]);
         setActiveTemplateIdByMode((prev) => ({ ...prev, [mode]: imported.id }));
         sound.playRuneChime();
         showToast(`Импортирован набор «${data.template.name}»`);
@@ -1224,61 +1213,65 @@ export const App: React.FC = () => {
           </div>
         </header>
 
-        {/* ================= COMPACT TEMPLATES TAB STRIP (NO HORIZONTAL OVERFLOW) ================= */}
+        {/* ================= COMPACT TEMPLATES TAB STRIP (UNLIMITED TEMPLATES) ================= */}
         <div className="templates-bar no-print">
-          <div className="templates-tabs">
-            <span className="tpl-badge" title="Доступно до 5 шаблонов">
+          <div className="templates-left-wrap">
+            <span
+              className="tpl-badge"
+              title={`Шаблонов в этом режиме: ${modeTemplates.length} (без ограничений)`}
+            >
               <Layers size={12} />
-              {modeTemplates.length}/{MAX_TEMPLATES_PER_MODE}
+              {modeTemplates.length}
             </span>
-            {modeTemplates.map((tpl) => {
-              const isActive = tpl.id === activeTemplate?.id;
-              return (
-                <div
-                  key={tpl.id}
-                  className={`tpl-tab ${isActive ? 'active' : ''}`}
-                  onClick={() => {
-                    sound.playUiTick();
-                    setActiveTemplateIdByMode((prev) => ({ ...prev, [mode]: tpl.id }));
-                  }}
-                  title={tpl.name}
-                >
-                  <span
-                    className="tpl-tab-name"
-                    onDoubleClick={(e) => {
-                      e.stopPropagation();
-                      handleRenameTemplate();
-                    }}
-                  >
-                    {tpl.name}
-                  </span>
-                  {modeTemplates.length > 1 && (
-                    <button
-                      type="button"
-                      className="tpl-del"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteTemplate(tpl.id);
-                      }}
-                      title="Удалить шаблон"
-                    >
-                      <Trash2 size={11} />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
 
-            {modeTemplates.length < MAX_TEMPLATES_PER_MODE && (
-              <button
-                type="button"
-                className="tpl-add-btn"
-                onClick={handleCreateTemplate}
-                title="Создать новый шаблон (максимум 5)"
-              >
-                <Plus size={13} />
-              </button>
-            )}
+            <div className="templates-tabs">
+              {modeTemplates.map((tpl) => {
+                const isActive = tpl.id === activeTemplate?.id;
+                return (
+                  <div
+                    key={tpl.id}
+                    className={`tpl-tab ${isActive ? 'active' : ''}`}
+                    onClick={() => {
+                      sound.playUiTick();
+                      setActiveTemplateIdByMode((prev) => ({ ...prev, [mode]: tpl.id }));
+                    }}
+                    title={tpl.name}
+                  >
+                    <span
+                      className="tpl-tab-name"
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        handleRenameTemplate();
+                      }}
+                    >
+                      {tpl.name}
+                    </span>
+                    {modeTemplates.length > 1 && (
+                      <button
+                        type="button"
+                        className="tpl-del"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteTemplate(tpl.id);
+                        }}
+                        title="Удалить шаблон"
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              className="tpl-add-btn"
+              onClick={handleCreateTemplate}
+              title="Создать новый шаблон"
+            >
+              <Plus size={13} />
+            </button>
           </div>
 
           <div className="templates-utils">

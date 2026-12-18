@@ -318,13 +318,29 @@ textarea {
   z-index: 35;
 }
 
-.templates-tabs {
+.templates-left-wrap {
   display: flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
   flex: 1;
-  overflow: hidden;
+}
+
+.templates-tabs {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.templates-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.templates-tabs .tpl-tab {
+  flex-shrink: 0;
 }
 
 .tpl-badge {
