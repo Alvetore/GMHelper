@@ -1193,7 +1193,7 @@ export const App: React.FC = () => {
                   }`}
                   style={{
                     gridTemplateColumns: `repeat(${activeTemplate.cols}, minmax(0, 1fr))`,
-                    gridTemplateRows: `repeat(${activeTemplate.rows}, minmax(150px, 1fr))`,
+                    gridTemplateRows: `repeat(${activeTemplate.rows}, minmax(124px, 1fr))`,
                   }}
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={handleDropLibraryRule}
@@ -1204,7 +1204,7 @@ export const App: React.FC = () => {
                       className="grid-guides-layer"
                       style={{
                         gridTemplateColumns: `repeat(${activeTemplate.cols}, minmax(0, 1fr))`,
-                        gridTemplateRows: `repeat(${activeTemplate.rows}, minmax(150px, 1fr))`,
+                        gridTemplateRows: `repeat(${activeTemplate.rows}, minmax(124px, 1fr))`,
                       }}
                     >
                       {Array.from({ length: activeTemplate.cols * activeTemplate.rows }).map(

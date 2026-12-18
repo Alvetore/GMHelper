@@ -748,26 +748,30 @@ textarea {
 
 .digital-board-scroller {
   flex: 1;
+  min-height: 0;
   overflow: auto;
-  padding: 18px 20px 80px;
+  padding: 12px 16px 14px;
+  display: flex;
+  flex-direction: column;
 }
 
 .digital-grid {
   position: relative;
   display: grid;
-  gap: 14px;
+  gap: 12px;
   width: 100%;
   min-width: 820px;
-  min-height: calc(100vh - 140px);
+  flex: 1 0 auto;
+  min-height: 100%;
   margin: 0 auto;
-  max-width: 1620px;
+  max-width: 1640px;
 }
 
 .grid-guides-layer {
   position: absolute;
   inset: 0;
   display: grid;
-  gap: 14px;
+  gap: 12px;
   pointer-events: none;
   z-index: 0;
 }
@@ -3485,13 +3489,13 @@ textarea {
 
 /* Tabletop ambient torchlight stage */
 .digital-grid.style-tablet-3d {
-  gap: 22px 18px;
-  padding: 6px 4px 18px;
+  gap: 18px 16px;
+  padding: 2px 4px 12px;
 }
 
 .digital-grid.style-tablet-3d .grid-guides-layer {
-  gap: 22px 18px;
-  inset: 6px 4px 18px;
+  gap: 18px 16px;
+  inset: 2px 4px 12px;
 }
 
 .digital-grid.style-tablet-3d::before {
