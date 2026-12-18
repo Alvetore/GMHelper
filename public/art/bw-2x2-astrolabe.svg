@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" fill="none">
+  <rect width="400" height="400" fill="#ffffff"/>
+  <g stroke="#141414" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Outer celestial zodiac rings -->
+    <circle cx="200" cy="200" r="168" stroke-width="2.4"/>
+    <circle cx="200" cy="200" r="158" stroke-width="1.2" stroke-dasharray="3 5"/>
+    <circle cx="200" cy="200" r="136" stroke-width="2"/>
+    <circle cx="200" cy="200" r="128" stroke-width="1"/>
+    <!-- Degree tick marks -->
+    <g stroke-width="1.3">
+      <line x1="200" y1="32" x2="200" y2="64"/><line x1="200" y1="336" x2="200" y2="368"/>
+      <line x1="32" y1="200" x2="64" y2="200"/><line x1="336" y1="200" x2="368" y2="200"/>
+      <line x1="81" y1="81" x2="104" y2="104"/><line x1="296" y1="296" x2="319" y2="319"/>
+      <line x1="319" y1="81" x2="296" y2="104"/><line x1="104" y1="296" x2="81" y2="319"/>
+      <line x1="116" y1="54" x2="132" y2="82"/><line x1="268" y1="318" x2="284" y2="346"/>
+      <line x1="284" y1="54" x2="268" y2="82"/><line x1="132" y1="318" x2="116" y2="346"/>
+      <line x1="54" y1="116" x2="82" y2="132"/><line x1="318" y1="268" x2="346" y2="284"/>
+      <line x1="346" y1="116" x2="318" y2="132"/><line x1="82" y1="268" x2="54" y2="284"/>
+    </g>
+    <!-- Eccentric astrolabe arcs -->
+    <circle cx="200" cy="172" r="96" stroke-width="1.6"/>
+    <circle cx="200" cy="228" r="96" stroke-width="1.4" stroke-dasharray="6 4"/>
+    <ellipse cx="200" cy="200" rx="126" ry="52" transform="rotate(-28 200 200)" stroke-width="1.5"/>
+    <ellipse cx="200" cy="200" rx="126" ry="52" transform="rotate(28 200 200)" stroke-width="1.5"/>
+    <!-- Central 8-point engraving star -->
+    <polygon points="200,82 216,184 318,200 216,216 200,318 184,216 82,200 184,184" stroke-width="2.2" fill="#ffffff"/>
+    <polygon points="200,118 212,188 282,200 212,212 200,282 188,212 118,200 188,188" stroke-width="1.4"/>
+    <polygon points="200,82 216,184 200,200" fill="#141414"/>
+    <polygon points="318,200 216,216 200,200" fill="#141414"/>
+    <polygon points="200,318 184,216 200,200" fill="#141414"/>
+    <polygon points="82,200 184,184 200,200" fill="#141414"/>
+    <!-- Crescent moons & arcane stars -->
+    <path d="M192,48 A11,11 0 1,0 208,48 A8,8 0 1,1 192,48 Z" fill="#141414"/>
+    <path d="M192,352 A11,11 0 1,1 208,352 A8,8 0 1,0 192,352 Z" fill="#141414"/>
+    <circle cx="200" cy="200" r="24" fill="#ffffff" stroke-width="2.4"/>
+    <circle cx="200" cy="200" r="14" stroke-width="1.4"/>
+    <circle cx="200" cy="200" r="5" fill="#141414"/>
+    <!-- Corner filigree stars -->
+    <path d="M56,56 L61,44 L66,56 L78,61 L66,66 L61,78 L56,66 L44,61 Z" fill="#141414"/>
+    <path d="M334,56 L339,44 L344,56 L356,61 L344,66 L339,78 L334,66 L322,61 Z" fill="#141414"/>
+    <path d="M56,334 L61,322 L66,334 L78,339 L66,344 L61,356 L56,344 L44,339 Z" fill="#141414"/>
+    <path d="M334,334 L339,322 L344,334 L356,339 L344,344 L339,356 L334,344 L322,339 Z" fill="#141414"/>
+  </g>
+</svg>

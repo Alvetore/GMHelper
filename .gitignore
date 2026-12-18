@@ -1,0 +1,15 @@
+# Dependencies & build output
+node_modules/
+dist/
+*.local
+*.tsbuildinfo
+
+# Reference screenshots (not part of the public repo)
+references/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/

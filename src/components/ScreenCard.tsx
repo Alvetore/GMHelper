@@ -1,0 +1,404 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  GripVertical,
+  Maximize2,
+  Minimize2,
+  RotateCw,
+  Trash2,
+  MoveHorizontal,
+  MoveVertical,
+} from 'lucide-react';
+import { DigitalSurfaceStyle, PlacedBlock, RuleBlock } from '../types';
+import { RuleContentView } from './RuleContentView';
+import { sound } from '../utils/sound';
+
+interface ScreenCardProps {
+  block: PlacedBlock;
+  rule: RuleBlock;
+  allRules: RuleBlock[];
+  cols: number;
+  rows: number;
+  surfaceStyle: DigitalSurfaceStyle;
+  isEditMode: boolean;
+  onUpdate: (instanceId: string, patch: Partial<PlacedBlock>) => void;
+  onResizeBlock: (instanceId: string, nextW: number, nextH: number) => void;
+  onRemove: (instanceId: string) => void;
+  onStartDrag: (instanceId: string, e: React.PointerEvent) => void;
+  onStartResize: (instanceId: string, e: React.PointerEvent) => void;
+  isDragging?: boolean;
+}
+
+export const ScreenCard: React.FC<ScreenCardProps> = ({
+  block,
+  rule,
+  allRules,
+  cols,
+  surfaceStyle,
+  isEditMode,
+  onUpdate,
+  onResizeBlock,
+  onRemove,
+  onStartDrag,
+  onStartResize,
+  isDragging = false,
+}) => {
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
+  const [hasOverflow, setHasOverflow] = useState(false);
+
+  const isExpanded = (block.scrollExpanded ?? 0) > 0;
+  const isCollapsed = Boolean(block.collapsed);
+  const isFlipped = Boolean(block.flipped);
+
+  const backRule = block.backRuleId
+    ? allRules.find((r) => r.id === block.backRuleId)
+    : undefined;
+
+  // Measure whether rule content exceeds the scroll viewport height
+  useLayoutEffect(() => {
+    const el = scrollBodyRef.current;
+    if (!el || isCollapsed || isFlipped) return;
+
+    const check = () => {
+      if (!scrollBodyRef.current) return;
+      // When already expanded, keep ribbon visible so user can roll it back up
+      if (isExpanded) {
+        setHasOverflow(true);
+        return;
+      }
+      setHasOverflow(scrollBodyRef.current.scrollHeight > scrollBodyRef.current.clientHeight + 8);
+    };
+
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [block.w, block.h, isCollapsed, isExpanded, isFlipped, rule.id]);
+
+  // Ensure wheel scrolling inside an unrolled scroll doesn't bubble awkwardly
+  useEffect(() => {
+    if (!isExpanded && scrollBodyRef.current) {
+      scrollBodyRef.current.scrollTop = 0;
+    }
+  }, [isExpanded]);
+
+  // Allow closing an unrolled scroll with Escape as well
+  useEffect(() => {
+    if (!isExpanded) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        sound.playScrollUnroll(false);
+        onUpdate(block.instanceId, { scrollExpanded: 0 });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isExpanded, block.instanceId, onUpdate]);
+
+  const toggleScrollUnroll = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    const next = isExpanded ? 0 : 2;
+    sound.playScrollUnroll(next > 0);
+    onUpdate(block.instanceId, { scrollExpanded: next });
+  };
+
+  const toggleCollapse = () => {
+    sound.playScrollUnroll(isCollapsed);
+    onUpdate(block.instanceId, {
+      collapsed: !isCollapsed,
+      scrollExpanded: 0,
+    });
+  };
+
+  const toggleFlip = () => {
+    sound.playCardFlip();
+    onUpdate(block.instanceId, {
+      flipped: !isFlipped,
+      scrollExpanded: 0,
+    });
+  };
+
+  const nudgeSize = (dw: number, dh: number) => {
+    const nextW = Math.max(1, Math.min(cols - block.x, block.w + dw));
+    // Height can freely grow (up to 6 cells); blocks underneath will smoothly shift down!
+    const nextH = Math.max(1, Math.min(6, block.h + dh));
+    if (nextW !== block.w || nextH !== block.h) {
+      sound.playUiTick();
+      onResizeBlock(block.instanceId, nextW, nextH);
+    }
+  };
+
+  const effectiveRowSpan = isCollapsed ? 1 : block.h;
+
+  return (
+    <div
+      className={[
+        'screen-card-slot',
+        `surface-${surfaceStyle}`,
+        isDragging ? 'is-dragging' : '',
+        isExpanded ? 'is-scroll-unrolled' : '',
+        isCollapsed ? 'is-collapsed' : '',
+        isFlipped ? 'is-flipped' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      style={{
+        gridColumn: `${block.x + 1} / span ${block.w}`,
+        gridRow: `${block.y + 1} / span ${effectiveRowSpan}`,
+        ['--extra-rows' as string]: isExpanded ? block.scrollExpanded ?? 2 : 0,
+      }}
+    >
+      <div className="tablet-flip-stage">
+        {/* ================= FRONT FACE ================= */}
+        <div className="tablet-face tablet-front">
+          {/* Stone Tablet Frame Corners */}
+          <span className="stone-rivet tl" aria-hidden="true" />
+          <span className="stone-rivet tr" aria-hidden="true" />
+          <span className="stone-rivet bl" aria-hidden="true" />
+          <span className="stone-rivet br" aria-hidden="true" />
+
+          {/* Header Bar (also Drag Handle) */}
+          <div
+            className="tablet-header"
+            onPointerDown={(e) => {
+              if ((e.target as HTMLElement).closest('button')) return;
+              onStartDrag(block.instanceId, e);
+            }}
+          >
+            <div className="tablet-title-group">
+              <span className="drag-grip" title="Перетащить скрижаль">
+                <GripVertical size={14} />
+              </span>
+              <div className="tablet-title-text">
+                <span className="tablet-title" title={rule.title}>
+                  {rule.title}
+                </span>
+                {rule.enTitle && block.w >= 3 && (
+                  <span className="tablet-en">[{rule.enTitle}]</span>
+                )}
+              </div>
+            </div>
+
+            <div className="tablet-actions">
+              <button
+                type="button"
+                className="tablet-icon-btn"
+                onClick={toggleFlip}
+                title="Перевернуть скрижаль (подробности / второе правило)"
+              >
+                <RotateCw size={13} />
+              </button>
+              <button
+                type="button"
+                className="tablet-icon-btn"
+                onClick={toggleCollapse}
+                title={isCollapsed ? 'Развернуть свиток' : 'Свернуть до заголовка'}
+              >
+                {isCollapsed ? <Maximize2 size={13} /> : <Minimize2 size={13} />}
+              </button>
+              {isEditMode && (
+                <button
+                  type="button"
+                  className="tablet-icon-btn danger"
+                  onClick={() => {
+                    sound.playUiTick();
+                    onRemove(block.instanceId);
+                  }}
+                  title="Убрать с ширмы"
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Parchment Scroll Body */}
+          {!isCollapsed && (
+            <div className={`scroll-sheet ${isExpanded ? 'scroll-sheet-unrolled' : ''}`}>
+              <div
+                ref={scrollBodyRef}
+                className={`scroll-body ${isExpanded ? 'is-scrollable' : ''}`}
+              >
+                <RuleContentView rule={rule} blockWidth={block.w} />
+              </div>
+
+              {/* Bottom Rolled Scroll Edge with Hanging Ribbon & Down Arrow */}
+              {(hasOverflow || isExpanded) && (
+                <div
+                  className={`scroll-roller-footer ${isExpanded ? 'is-open-footer' : ''}`}
+                  onClick={toggleScrollUnroll}
+                >
+                  <div className="scroll-roller-cylinder" aria-hidden="true" />
+                  <button
+                    type="button"
+                    className={`scroll-ribbon-btn ${isExpanded ? 'is-open' : ''}`}
+                    onClick={toggleScrollUnroll}
+                    title={
+                      isExpanded
+                        ? 'Свернуть свиток обратно (или Esc)'
+                        : 'Развернуть свиток ниже и включить прокрутку'
+                    }
+                  >
+                    <span className="ribbon-tail">
+                      {isExpanded ? (
+                        <>
+                          <ChevronUp size={13} />
+                          <span className="ribbon-close-label">Свернуть</span>
+                        </>
+                      ) : (
+                        <ChevronDown size={14} />
+                      )}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Quick mobile/desktop size controls + corner drag resize handle */}
+          {isEditMode && !isCollapsed && (
+            <>
+              <div className="touch-resize-bar">
+                <span className="size-pill" title="Размер в клетках">
+                  {block.w}×{block.h}
+                </span>
+                <button
+                  type="button"
+                  className="mini-nudge"
+                  onClick={() => nudgeSize(-1, 0)}
+                  disabled={block.w <= 1}
+                  title="Уменьшить ширину"
+                >
+                  <MoveHorizontal size={11} />−
+                </button>
+                <button
+                  type="button"
+                  className="mini-nudge"
+                  onClick={() => nudgeSize(1, 0)}
+                  disabled={block.x + block.w >= cols}
+                  title="Увеличить ширину"
+                >
+                  <MoveHorizontal size={11} />+
+                </button>
+                <button
+                  type="button"
+                  className="mini-nudge"
+                  onClick={() => nudgeSize(0, -1)}
+                  disabled={block.h <= 1}
+                  title="Уменьшить высоту"
+                >
+                  <MoveVertical size={11} />−
+                </button>
+                <button
+                  type="button"
+                  className="mini-nudge"
+                  onClick={() => nudgeSize(0, 1)}
+                  disabled={block.h >= 6}
+                  title="Увеличить высоту (нижние блоки сдвинутся вниз)"
+                >
+                  <MoveVertical size={11} />+
+                </button>
+              </div>
+              <div
+                className="tablet-resize-handle"
+                onPointerDown={(e) => onStartResize(block.instanceId, e)}
+                title="Потяните, чтобы изменить размер (1×1 … 6×4)"
+              />
+            </>
+          )}
+        </div>
+
+        {/* ================= BACK FACE (Оборотная сторона) ================= */}
+        <div className="tablet-face tablet-back">
+          <div className="tablet-header back-header">
+            <div className="tablet-title-group">
+              <span className="tablet-title">
+                Оборот: {backRule ? backRule.title : rule.title}
+              </span>
+            </div>
+            <div className="tablet-actions">
+              <button
+                type="button"
+                className="tablet-icon-btn accent"
+                onClick={toggleFlip}
+                title="Перевернуть обратно на лицевую сторону"
+              >
+                <RotateCw size={13} />
+              </button>
+            </div>
+          </div>
+
+          <div className="tablet-back-toolbar">
+            <label className="back-picker-label">
+              <span>На обороте:</span>
+              <select
+                className="back-picker-select"
+                value={block.backRuleId ?? ''}
+                onChange={(e) => {
+                  sound.playUiTick();
+                  onUpdate(block.instanceId, {
+                    backRuleId: e.target.value || undefined,
+                  });
+                }}
+              >
+                <option value="">Подробности и заметка ГМ</option>
+                {allRules
+                  .filter((r) => r.id !== rule.id)
+                  .map((r) => (
+                    <option key={r.id} value={r.id}>
+                      Правило: {r.title}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="tablet-back-body">
+            {backRule ? (
+              <RuleContentView rule={backRule} />
+            ) : (
+              <div className="back-details-content">
+                {rule.detailedBack ? (
+                  <>
+                    <h4 className="back-details-title">{rule.detailedBack.title}</h4>
+                    {rule.detailedBack.paragraphs.map((p, idx) => (
+                      <p key={idx} className="back-details-p">
+                        {p}
+                      </p>
+                    ))}
+                    {rule.detailedBack.tips && (
+                      <ul className="back-details-tips">
+                        {rule.detailedBack.tips.map((t, idx) => (
+                          <li key={idx}>{t}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </>
+                ) : (
+                  <p className="back-details-p muted">
+                    Здесь можно закрепить второе правило из списка выше или оставить личную
+                    заметку Мастера.
+                  </p>
+                )}
+
+                <div className="gm-note-box">
+                  <label className="gm-note-label">Личная заметка ГМ</label>
+                  <textarea
+                    className="gm-note-input"
+                    rows={3}
+                    placeholder="Например: домашнее правило, Сл для текущей локации или имена НИП..."
+                    value={block.backNote ?? ''}
+                    onChange={(e) =>
+                      onUpdate(block.instanceId, { backNote: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

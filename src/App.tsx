@@ -1,0 +1,1342 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BookOpen,
+  Download,
+  Edit3,
+  Eye,
+  ImagePlus,
+  Layers,
+  Monitor,
+  MoreHorizontal,
+  Palette,
+  Plus,
+  Printer,
+  Sparkles,
+  Trash2,
+  Upload,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { BUILTIN_RULES } from './data/rules';
+import { COLOR_THEMES, MAX_TEMPLATES_PER_MODE, PRINT_FORMATS } from './data/themes';
+import {
+  AppMode,
+  ColorThemeId,
+  DigitalSurfaceStyle,
+  EmptyCellFiller,
+  PlacedBlock,
+  PrintFormatId,
+  RuleBlock,
+  ScreenTemplate,
+} from './types';
+import {
+  computeEmptyCellFillers,
+  computeGridOccupancy,
+  createArtFillerAt,
+  createFirstAvailableArtFiller,
+  findBestFitSpot,
+  hasCollisionWithOthers,
+  hasOverlappingBlocks,
+  reflowBlocksWithoutOverlap,
+  resizeBlockWithPushDown,
+} from './utils/emptyCellFiller';
+import { createReferencePrintTemplates } from './data/presets';
+import { sound } from './utils/sound';
+import {
+  exportTemplateBundle,
+  loadCustomRules,
+  loadSoundEnabled,
+  loadTemplates,
+  saveCustomRules,
+  saveSoundEnabled,
+  saveTemplates,
+} from './utils/storage';
+import { GlossaryProvider } from './components/GlossaryTooltip';
+import { RuleLibraryDrawer } from './components/RuleLibraryDrawer';
+import { ScreenCard } from './components/ScreenCard';
+import { RuneArt } from './components/RuneArt';
+import { CustomBlockModal } from './components/CustomBlockModal';
+import { ArtPickerModal } from './components/ArtPickerModal';
+import { PrintSheetView } from './components/PrintSheetView';
+
+interface PointerOp {
+  kind: 'drag' | 'resize';
+  instanceId: string;
+  startX: number;
+  startY: number;
+  origX: number;
+  origY: number;
+  origW: number;
+  origH: number;
+  cellW: number;
+  cellH: number;
+}
+
+export const App: React.FC = () => {
+  const [templates, setTemplates] = useState<ScreenTemplate[]>(() => loadTemplates());
+  const [customRules, setCustomRules] = useState<RuleBlock[]>(() => loadCustomRules());
+  const [mode, setMode] = useState<AppMode>('digital');
+  const [activeTemplateIdByMode, setActiveTemplateIdByMode] = useState<Record<AppMode, string>>(
+    () => {
+      const initial = loadTemplates();
+      const dig = initial.find((t) => t.mode === 'digital')?.id ?? initial[0].id;
+      const prt = initial.find((t) => t.mode === 'print')?.id ?? initial[0].id;
+      return { digital: dig, print: prt };
+    },
+  );
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    const enabled = loadSoundEnabled();
+    sound.enabled = enabled;
+    return enabled;
+  });
+  const [isLibraryOpen, setIsLibraryOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+  );
+  const [isEditMode, setIsEditMode] = useState<boolean>(true);
+  const [isCustomModalOpen, setIsCustomModalOpen] = useState<boolean>(false);
+  const [editingCustomRule, setEditingCustomRule] = useState<RuleBlock | null>(null);
+  const [pickingFillerId, setPickingFillerId] = useState<string | null>(null);
+  const [themeMenuOpen, setThemeMenuOpen] = useState<boolean>(false);
+  const [tplMenuOpen, setTplMenuOpen] = useState<boolean>(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [sealSeed, setSealSeed] = useState<number>(0);
+
+  // Drag/resize state
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const pointerOpRef = useRef<PointerOp | null>(null);
+  const [dragGhost, setDragGhost] = useState<{
+    instanceId: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    invalid?: boolean;
+  } | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  }, []);
+
+  // Persist changes
+  useEffect(() => {
+    saveTemplates(templates);
+  }, [templates]);
+
+  useEffect(() => {
+    saveCustomRules(customRules);
+  }, [customRules]);
+
+  useEffect(() => {
+    sound.enabled = soundEnabled;
+    saveSoundEnabled(soundEnabled);
+  }, [soundEnabled]);
+
+  const allRules = useMemo(() => [...customRules, ...BUILTIN_RULES], [customRules]);
+  const rulesById = useMemo(
+    () => Object.fromEntries(allRules.map((r) => [r.id, r])),
+    [allRules],
+  );
+
+  const modeTemplates = useMemo(
+    () => templates.filter((t) => t.mode === mode),
+    [templates, mode],
+  );
+
+  const activeTemplate = useMemo(() => {
+    const targetId = activeTemplateIdByMode[mode];
+    return modeTemplates.find((t) => t.id === targetId) ?? modeTemplates[0];
+  }, [modeTemplates, activeTemplateIdByMode, mode]);
+
+  const theme = COLOR_THEMES[activeTemplate?.themeId ?? 'obsidian-gold'];
+
+  const updateActiveTemplate = useCallback(
+    (updater: (tpl: ScreenTemplate) => ScreenTemplate) => {
+      if (!activeTemplate) return;
+      setTemplates((prev) =>
+        prev.map((t) =>
+          t.id === activeTemplate.id
+            ? { ...updater(t), updatedAt: Date.now() }
+            : t,
+        ),
+      );
+    },
+    [activeTemplate],
+  );
+
+  // Placed rule counts & real-time occupancy summary
+  const placedRuleCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const b of activeTemplate?.blocks ?? []) {
+      map.set(b.ruleId, (map.get(b.ruleId) ?? 0) + 1);
+    }
+    return map;
+  }, [activeTemplate]);
+
+  const occupancy = useMemo(() => {
+    if (!activeTemplate) {
+      return { usedCells: 0, totalCells: 24, freeCells: 24, blockCount: 0, percent: 0 };
+    }
+    return computeGridOccupancy(activeTemplate.cols, activeTemplate.rows, activeTemplate.blocks);
+  }, [activeTemplate]);
+
+  const activePickingFiller = useMemo(() => {
+    if (!pickingFillerId || !activeTemplate) return null;
+    return activeTemplate.fillers.find((f) => f.id === pickingFillerId) ?? null;
+  }, [pickingFillerId, activeTemplate]);
+
+  // Add a rule block onto the current screen (NEVER silently overwrites occupied cells!)
+  const handleAddRule = useCallback(
+    (rule: RuleBlock, dropCoords?: { x: number; y: number }) => {
+      if (!activeTemplate) return;
+      const prefW = Math.min(rule.defaultSize.w, activeTemplate.cols);
+      const prefH = Math.min(rule.defaultSize.h, activeTemplate.rows);
+
+      let placedRect: { x: number; y: number; w: number; h: number; shrunk?: boolean } | null = null;
+
+      if (dropCoords) {
+        const cx = Math.max(0, Math.min(activeTemplate.cols - prefW, dropCoords.x));
+        const cy = Math.max(0, Math.min(activeTemplate.rows - prefH, dropCoords.y));
+        if (!hasCollisionWithOthers(activeTemplate.blocks, { x: cx, y: cy, w: prefW, h: prefH })) {
+          placedRect = { x: cx, y: cy, w: prefW, h: prefH };
+        }
+      }
+
+      if (!placedRect) {
+        placedRect = findBestFitSpot(
+          activeTemplate.cols,
+          activeTemplate.rows,
+          activeTemplate.blocks,
+          prefW,
+          prefH,
+        );
+      }
+
+      if (!placedRect) {
+        sound.playUiTick();
+        showToast(
+          `Страница заполнена (${occupancy.usedCells}/${occupancy.totalCells} яч.). Уменьшите/уберите блок или создайте новый лист!`,
+        );
+        return;
+      }
+
+      const newBlock: PlacedBlock = {
+        instanceId: `blk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        ruleId: rule.id,
+        x: placedRect.x,
+        y: placedRect.y,
+        w: placedRect.w,
+        h: placedRect.h,
+      };
+
+      sound.playStoneDrop();
+      updateActiveTemplate((tpl) => ({
+        ...tpl,
+        blocks: [...tpl.blocks, newBlock],
+        fillers: [],
+        sealed: false,
+      }));
+      showToast(
+        placedRect.shrunk
+          ? `Добавлено «${rule.title}» в свободную зону (${placedRect.w}×${placedRect.h})`
+          : `Добавлено: «${rule.title}» (${placedRect.w}×${placedRect.h})`,
+      );
+    },
+    [activeTemplate, occupancy.totalCells, occupancy.usedCells, updateActiveTemplate, showToast],
+  );
+
+  const handleUpdateBlock = useCallback(
+    (instanceId: string, patch: Partial<PlacedBlock>) => {
+      const geometryChanged =
+        patch.x !== undefined ||
+        patch.y !== undefined ||
+        patch.w !== undefined ||
+        patch.h !== undefined ||
+        patch.collapsed !== undefined;
+
+      updateActiveTemplate((tpl) => ({
+        ...tpl,
+        blocks: tpl.blocks.map((b) =>
+          b.instanceId === instanceId ? { ...b, ...patch } : b,
+        ),
+        ...(geometryChanged ? { fillers: [], sealed: false } : {}),
+      }));
+    },
+    [updateActiveTemplate],
+  );
+
+  const handleRemoveBlock = useCallback(
+    (instanceId: string) => {
+      updateActiveTemplate((tpl) => {
+        const remaining = tpl.blocks.filter((b) => b.instanceId !== instanceId);
+        const minRows = tpl.mode === 'print' ? PRINT_FORMATS[tpl.printFormat].rows : 4;
+        const maxBottom = remaining.reduce(
+          (m, b) => Math.max(m, b.y + (b.collapsed ? 1 : b.h)),
+          minRows,
+        );
+        return {
+          ...tpl,
+          blocks: remaining,
+          rows: tpl.mode === 'digital' ? Math.max(4, maxBottom) : tpl.rows,
+          fillers: [],
+          sealed: false,
+        };
+      });
+    },
+    [updateActiveTemplate],
+  );
+
+  // Resize block: in Digital mode, growing height pushes lower blocks smoothly downward!
+  const handleResizeBlock = useCallback(
+    (instanceId: string, nextW: number, nextH: number) => {
+      if (!activeTemplate) return;
+      if (activeTemplate.mode === 'digital') {
+        const res = resizeBlockWithPushDown(
+          activeTemplate.blocks,
+          instanceId,
+          nextW,
+          nextH,
+          4,
+        );
+        if (res.blockedHorizontally) {
+          sound.playUiTick();
+          showToast('Справа уже находится другой блок — освободите место по ширине');
+          return;
+        }
+        updateActiveTemplate((tpl) => ({
+          ...tpl,
+          blocks: res.blocks,
+          rows: res.rows,
+          fillers: [],
+          sealed: false,
+        }));
+      } else {
+        const block = activeTemplate.blocks.find((b) => b.instanceId === instanceId);
+        if (!block) return;
+        const conflict = hasCollisionWithOthers(
+          activeTemplate.blocks,
+          { x: block.x, y: block.y, w: nextW, h: nextH },
+          instanceId,
+        );
+        if (conflict) {
+          sound.playUiTick();
+          showToast('Эта область листа уже занята другим блоком');
+          return;
+        }
+        handleUpdateBlock(instanceId, { w: nextW, h: nextH, scrollExpanded: 0 });
+      }
+    },
+    [activeTemplate, handleUpdateBlock, showToast, updateActiveTemplate],
+  );
+
+  // Magic "Создать ширму" empty-cell filler trigger!
+  const handleSealScreen = useCallback(() => {
+    if (!activeTemplate) return;
+    const nextSeed = sealSeed + 1;
+    setSealSeed(nextSeed);
+    const fillers = computeEmptyCellFillers(
+      activeTemplate.cols,
+      activeTemplate.rows,
+      activeTemplate.blocks,
+      nextSeed,
+    );
+
+    sound.playSealScreen(fillers.length);
+    updateActiveTemplate((tpl) => ({
+      ...tpl,
+      fillers,
+      sealed: true,
+    }));
+
+    if (fillers.length === 0) {
+      showToast('Все ячейки ширмы уже заняты правилами!');
+    } else {
+      showToast(
+        mode === 'digital'
+          ? `Ширма создана! Проявлено рун и барельефов: ${fillers.length} (кликните по руне для смены узора)`
+          : `Лист оформлен! Добавлено акварельных артов в пустые зоны: ${fillers.length}`,
+      );
+    }
+  }, [activeTemplate, sealSeed, mode, updateActiveTemplate, showToast]);
+
+  const handlePickFillerArt = useCallback((filler: EmptyCellFiller) => {
+    sound.playUiTick();
+    setPickingFillerId(filler.id);
+  }, []);
+
+  // Direct "+ Арт" click on a specific empty cell (x, y)
+  const handleAddArtAtCell = useCallback(
+    (x: number, y: number) => {
+      if (!activeTemplate) return;
+      const created = createArtFillerAt(
+        activeTemplate.cols,
+        activeTemplate.rows,
+        activeTemplate.blocks,
+        activeTemplate.fillers,
+        x,
+        y,
+      );
+      if (!created) {
+        showToast('Эта ячейка уже занята');
+        return;
+      }
+      sound.playRuneChime();
+      updateActiveTemplate((tpl) => ({
+        ...tpl,
+        fillers: [...tpl.fillers, created],
+      }));
+      setPickingFillerId(created.id);
+    },
+    [activeTemplate, showToast, updateActiveTemplate],
+  );
+
+  // Direct "+ Арт" toolbar button: places a new art tile in the first free slot & opens gallery
+  const handleAddArtQuick = useCallback(() => {
+    if (!activeTemplate) return;
+    const created = createFirstAvailableArtFiller(
+      activeTemplate.cols,
+      activeTemplate.rows,
+      activeTemplate.blocks,
+      activeTemplate.fillers,
+    );
+    if (created) {
+      sound.playRuneChime();
+      updateActiveTemplate((tpl) => ({
+        ...tpl,
+        fillers: [...tpl.fillers, created],
+      }));
+      setPickingFillerId(created.id);
+      return;
+    }
+    // If all empty cells already have art tiles, open the gallery on the first art tile to swap it!
+    if (activeTemplate.fillers.length > 0) {
+      sound.playUiTick();
+      setPickingFillerId(activeTemplate.fillers[0].id);
+      return;
+    }
+    sound.playUiTick();
+    showToast('На странице нет пустых ячеек для арта — освободите 1 клетку или уменьшите блок.');
+  }, [activeTemplate, showToast, updateActiveTemplate]);
+
+  const handleUpdateFiller = useCallback(
+    (fillerId: string, patch: Partial<EmptyCellFiller>) => {
+      sound.playRuneChime();
+      updateActiveTemplate((tpl) => ({
+        ...tpl,
+        fillers: tpl.fillers.map((f) => (f.id === fillerId ? { ...f, ...patch } : f)),
+      }));
+    },
+    [updateActiveTemplate],
+  );
+
+  const handleRemoveFiller = useCallback(
+    (fillerId: string) => {
+      sound.playUiTick();
+      updateActiveTemplate((tpl) => ({
+        ...tpl,
+        fillers: tpl.fillers.filter((f) => f.id !== fillerId),
+      }));
+    },
+    [updateActiveTemplate],
+  );
+
+  // Pointer-based drag & resize for placed blocks
+  const startPointerOp = useCallback(
+    (kind: 'drag' | 'resize', instanceId: string, e: React.PointerEvent) => {
+      if (!activeTemplate || !gridRef.current) return;
+      const block = activeTemplate.blocks.find((b) => b.instanceId === instanceId);
+      if (!block) return;
+
+      e.preventDefault();
+      const rect = gridRef.current.getBoundingClientRect();
+      const cellW = rect.width / activeTemplate.cols;
+      const cellH = rect.height / activeTemplate.rows;
+
+      if (kind === 'drag') sound.playStonePick();
+
+      pointerOpRef.current = {
+        kind,
+        instanceId,
+        startX: e.clientX,
+        startY: e.clientY,
+        origX: block.x,
+        origY: block.y,
+        origW: block.w,
+        origH: block.h,
+        cellW,
+        cellH,
+      };
+      setDragGhost({
+        instanceId,
+        x: block.x,
+        y: block.y,
+        w: block.w,
+        h: block.h,
+      });
+    },
+    [activeTemplate],
+  );
+
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      const op = pointerOpRef.current;
+      if (!op || !activeTemplate) return;
+
+      const dx = Math.round((e.clientX - op.startX) / op.cellW);
+      const dy = Math.round((e.clientY - op.startY) / op.cellH);
+
+      if (op.kind === 'drag') {
+        const nx = Math.max(0, Math.min(activeTemplate.cols - op.origW, op.origX + dx));
+        const ny = Math.max(0, Math.min(activeTemplate.rows - op.origH, op.origY + dy));
+        const invalid = hasCollisionWithOthers(
+          activeTemplate.blocks,
+          { x: nx, y: ny, w: op.origW, h: op.origH },
+          op.instanceId,
+        );
+        setDragGhost({
+          instanceId: op.instanceId,
+          x: nx,
+          y: ny,
+          w: op.origW,
+          h: op.origH,
+          invalid,
+        });
+      } else {
+        const nw = Math.max(1, Math.min(activeTemplate.cols - op.origX, op.origW + dx));
+        const maxH = activeTemplate.mode === 'digital' ? 6 : activeTemplate.rows - op.origY;
+        const nh = Math.max(1, Math.min(maxH, op.origH + dy));
+        let invalid = false;
+        if (activeTemplate.mode === 'digital') {
+          // Digital resize pushes lower blocks down; only horizontal widening into a neighbor is blocked
+          const preview = resizeBlockWithPushDown(
+            activeTemplate.blocks,
+            op.instanceId,
+            nw,
+            nh,
+            4,
+          );
+          invalid = preview.blockedHorizontally;
+        } else {
+          invalid = hasCollisionWithOthers(
+            activeTemplate.blocks,
+            { x: op.origX, y: op.origY, w: nw, h: nh },
+            op.instanceId,
+          );
+        }
+        setDragGhost({
+          instanceId: op.instanceId,
+          x: op.origX,
+          y: op.origY,
+          w: nw,
+          h: nh,
+          invalid,
+        });
+      }
+    };
+
+    const onPointerUp = () => {
+      const op = pointerOpRef.current;
+      if (!op) return;
+      pointerOpRef.current = null;
+
+      setDragGhost((current) => {
+        if (current) {
+          if (current.invalid) {
+            sound.playUiTick();
+            showToast('Эта область уже занята другим блоком');
+            return null;
+          }
+          const changed =
+            current.x !== op.origX ||
+            current.y !== op.origY ||
+            current.w !== op.origW ||
+            current.h !== op.origH;
+          if (changed) {
+            sound.playStoneDrop();
+            if (op.kind === 'resize') {
+              handleResizeBlock(current.instanceId, current.w, current.h);
+            } else {
+              handleUpdateBlock(current.instanceId, {
+                x: current.x,
+                y: current.y,
+                w: current.w,
+                h: current.h,
+                scrollExpanded: 0,
+              });
+            }
+          }
+        }
+        return null;
+      });
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+    };
+  }, [activeTemplate, handleResizeBlock, handleUpdateBlock, showToast]);
+
+  // HTML5 drag-and-drop from the left library drawer onto the grid
+  const handleDragStartLibraryRule = (rule: RuleBlock, e: React.DragEvent) => {
+    e.dataTransfer.setData('text/gmhelper-rule-id', rule.id);
+    e.dataTransfer.effectAllowed = 'copy';
+  };
+
+  const handleDropLibraryRule = (e: React.DragEvent) => {
+    e.preventDefault();
+    const ruleId = e.dataTransfer.getData('text/gmhelper-rule-id');
+    if (!ruleId || !activeTemplate || !gridRef.current) return;
+    const rule = rulesById[ruleId];
+    if (!rule) return;
+
+    const rect = gridRef.current.getBoundingClientRect();
+    const col = Math.floor(((e.clientX - rect.left) / rect.width) * activeTemplate.cols);
+    const row = Math.floor(((e.clientY - rect.top) / rect.height) * activeTemplate.rows);
+    handleAddRule(rule, { x: col, y: row });
+  };
+
+  // Template management (up to 5 per mode)
+  const handleCreateTemplate = () => {
+    if (modeTemplates.length >= MAX_TEMPLATES_PER_MODE) {
+      showToast(`Достигнут лимит: до ${MAX_TEMPLATES_PER_MODE} шаблонов в этом режиме.`);
+      return;
+    }
+    sound.playUiTick();
+    const id = `${mode}-tpl-${Date.now()}`;
+    const newTpl: ScreenTemplate = {
+      id,
+      name: mode === 'digital' ? `Ширма #${modeTemplates.length + 1}` : `Лист #${modeTemplates.length + 1}`,
+      mode,
+      cols: 6,
+      rows: 4,
+      printFormat: 'a4-landscape',
+      themeId: activeTemplate?.themeId ?? (mode === 'print' ? 'crimson-parchment' : 'obsidian-gold'),
+      surfaceStyle: activeTemplate?.surfaceStyle ?? (mode === 'print' ? 'parchment' : 'hearthstone'),
+      blocks: [],
+      fillers: [],
+      sealed: false,
+      updatedAt: Date.now(),
+    };
+    setTemplates((prev) => [...prev, newTpl]);
+    setActiveTemplateIdByMode((prev) => ({ ...prev, [mode]: id }));
+  };
+
+  const handleDeleteTemplate = (tplId: string) => {
+    if (modeTemplates.length <= 1) {
+      showToast('Должен остаться хотя бы один шаблон.');
+      return;
+    }
+    sound.playUiTick();
+    const remaining = modeTemplates.filter((t) => t.id !== tplId);
+    setTemplates((prev) => prev.filter((t) => t.id !== tplId));
+    if (activeTemplate?.id === tplId && remaining[0]) {
+      setActiveTemplateIdByMode((prev) => ({ ...prev, [mode]: remaining[0].id }));
+    }
+  };
+
+  const handleRenameTemplate = () => {
+    if (!activeTemplate) return;
+    const next = window.prompt('Новое название шаблона:', activeTemplate.name);
+    if (next && next.trim()) {
+      updateActiveTemplate((tpl) => ({ ...tpl, name: next.trim() }));
+    }
+  };
+
+  const handleChangePrintFormat = (fmtId: PrintFormatId) => {
+    if (!activeTemplate || activeTemplate.printFormat === fmtId) return;
+    sound.playUiTick();
+    const fmt = PRINT_FORMATS[fmtId];
+
+    updateActiveTemplate((tpl) => {
+      // Save current format's layout before switching (so returning restores exact positions!)
+      const nextLayouts: Partial<Record<PrintFormatId, PlacedBlock[]>> = {
+        ...(tpl.layoutsByFormat ?? {}),
+        [tpl.printFormat]: tpl.blocks.map((b) => ({ ...b })),
+      };
+
+      const savedForTarget = nextLayouts[fmtId];
+      let nextBlocks: PlacedBlock[];
+      let nextRows = fmt.rows;
+
+      if (savedForTarget && !hasOverlappingBlocks(savedForTarget)) {
+        // Restore saved positions for matching blocks, and cleanly pack any newly added blocks
+        const savedMap = new Map(savedForTarget.map((b) => [b.instanceId, b]));
+        const restored: PlacedBlock[] = [];
+        const extras: PlacedBlock[] = [];
+
+        for (const cur of tpl.blocks) {
+          const prev = savedMap.get(cur.instanceId);
+          if (prev) {
+            restored.push({ ...cur, x: prev.x, y: prev.y, w: prev.w, h: prev.h });
+          } else {
+            extras.push(cur);
+          }
+        }
+
+        if (extras.length === 0 && !hasOverlappingBlocks(restored)) {
+          nextBlocks = restored;
+          const maxRow = restored.reduce((m, b) => Math.max(m, b.y + b.h), fmt.rows);
+          nextRows = Math.max(fmt.rows, maxRow);
+        } else {
+          const isPortrait = fmt.heightMm > fmt.widthMm;
+          const packed = reflowBlocksWithoutOverlap(
+            [...restored, ...extras],
+            fmt.cols,
+            fmt.rows,
+            isPortrait,
+          );
+          nextBlocks = packed.blocks;
+          nextRows = packed.rows;
+        }
+      } else {
+        // First time opening this print format: smart collision-free auto-reflow (compact in Portrait!)
+        const isPortrait = fmt.heightMm > fmt.widthMm;
+        const packed = reflowBlocksWithoutOverlap(tpl.blocks, fmt.cols, fmt.rows, isPortrait);
+        nextBlocks = packed.blocks;
+        nextRows = packed.rows;
+      }
+
+      return {
+        ...tpl,
+        printFormat: fmtId,
+        cols: fmt.cols,
+        rows: nextRows,
+        blocks: nextBlocks,
+        layoutsByFormat: nextLayouts,
+        fillers: [],
+        sealed: false,
+      };
+    });
+  };
+
+  const handleTidyPrintLayout = () => {
+    if (!activeTemplate) return;
+    sound.playRuneChime();
+    const fmt = PRINT_FORMATS[activeTemplate.printFormat];
+    const isPortrait = fmt.heightMm > fmt.widthMm;
+    updateActiveTemplate((tpl) => {
+      const packed = reflowBlocksWithoutOverlap(tpl.blocks, fmt.cols, fmt.rows, isPortrait);
+      return {
+        ...tpl,
+        cols: fmt.cols,
+        rows: packed.rows,
+        blocks: packed.blocks,
+        fillers: [],
+        sealed: false,
+      };
+    });
+    showToast('Блоки аккуратно расставлены без наложений');
+  };
+
+  const handleSaveCustomRule = (rule: RuleBlock, isEdit: boolean) => {
+    if (isEdit) {
+      setCustomRules((prev) => prev.map((r) => (r.id === rule.id ? rule : r)));
+      showToast(`Блок «${rule.title}» обновлён`);
+    } else {
+      setCustomRules((prev) => [rule, ...prev]);
+      handleAddRule(rule);
+    }
+    setEditingCustomRule(null);
+  };
+
+  const handleRestore4RefSheets = () => {
+    if (!window.confirm('Загрузить 4 шаблона печатных листов по референсам D&D 5e24? Текущие печатные шаблоны будут заменены.')) {
+      return;
+    }
+    sound.playRuneChime();
+    const freshRefs = createReferencePrintTemplates();
+    setTemplates((prev) => [...prev.filter((t) => t.mode !== 'print'), ...freshRefs]);
+    setActiveTemplateIdByMode((prev) => ({ ...prev, print: freshRefs[0].id }));
+    showToast('Загружены 4 листа ширмы D&D 5e24 из референсов!');
+  };
+
+  const handleDeleteCustomRule = (ruleId: string) => {
+    setCustomRules((prev) => prev.filter((r) => r.id !== ruleId));
+    setTemplates((prev) =>
+      prev.map((t) => ({
+        ...t,
+        blocks: t.blocks.filter((b) => b.ruleId !== ruleId),
+      })),
+    );
+  };
+
+  const handleImportJson = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const data = JSON.parse(String(reader.result));
+        if (!data?.template?.blocks) throw new Error('invalid');
+        const imported: ScreenTemplate = {
+          ...data.template,
+          id: `imp-${Date.now()}`,
+          mode,
+          name: `${data.template.name} (импорт)`,
+          updatedAt: Date.now(),
+        };
+        if (Array.isArray(data.customRules) && data.customRules.length > 0) {
+          setCustomRules((prev) => {
+            const existingIds = new Set(prev.map((r) => r.id));
+            const fresh = data.customRules.filter((r: RuleBlock) => !existingIds.has(r.id));
+            return [...fresh, ...prev];
+          });
+        }
+        if (modeTemplates.length >= MAX_TEMPLATES_PER_MODE) {
+          // Replace active template if already at 5
+          setTemplates((prev) =>
+            prev.map((t) => (t.id === activeTemplate.id ? imported : t)),
+          );
+        } else {
+          setTemplates((prev) => [...prev, imported]);
+        }
+        setActiveTemplateIdByMode((prev) => ({ ...prev, [mode]: imported.id }));
+        sound.playRuneChime();
+        showToast(`Импортирован набор «${data.template.name}»`);
+      } catch {
+        showToast('Не удалось прочитать файл шаблона JSON.');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  return (
+    <GlossaryProvider>
+      <div
+        className={`app-shell theme-${activeTemplate?.themeId ?? 'obsidian-gold'}`}
+        style={{
+          ['--accent' as string]: theme.accent,
+          ['--accent-soft' as string]: theme.accentSoft,
+          ['--heading-color' as string]: theme.headingColor,
+          ['--table-stripe' as string]: theme.tableStripe,
+          ['--table-header-bg' as string]: theme.tableHeaderBg,
+          ['--rune-glow' as string]: theme.runeGlow,
+        }}
+      >
+        {/* ================= TOP HEADER BAR ================= */}
+        <header className="top-bar no-print">
+          <div className="top-bar-left">
+            <button
+              type="button"
+              className={`icon-pill-btn ${isLibraryOpen ? 'active' : ''}`}
+              onClick={() => {
+                sound.playUiTick();
+                setIsLibraryOpen((v) => !v);
+              }}
+              title="Открыть/скрыть библиотеку правил"
+            >
+              <BookOpen size={16} />
+              <span className="hide-sm">Правила</span>
+            </button>
+
+            <div className="brand-mark">
+              <span className="brand-d20">20</span>
+              <div className="brand-text">
+                <strong>Скрижаль Мастера</strong>
+                <small>D&D 5e 2024</small>
+              </div>
+            </div>
+
+            <div className="mode-segmented">
+              <button
+                type="button"
+                className={mode === 'digital' ? 'active' : ''}
+                onClick={() => {
+                  sound.playUiTick();
+                  setMode('digital');
+                }}
+              >
+                <Monitor size={14} />
+                <span>Электронная</span>
+              </button>
+              <button
+                type="button"
+                className={mode === 'print' ? 'active' : ''}
+                onClick={() => {
+                  sound.playUiTick();
+                  setMode('print');
+                }}
+              >
+                <Printer size={14} />
+                <span>Печатная A4/A5</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="top-bar-right">
+            {mode === 'digital' && (
+              <>
+                <button
+                  type="button"
+                  className={`icon-pill-btn ${!isEditMode ? 'active' : ''}`}
+                  onClick={() => {
+                    sound.playUiTick();
+                    setIsEditMode((v) => !v);
+                  }}
+                  title={
+                    isEditMode
+                      ? 'Режим игры (скрыть сетку и кнопки редактирования)'
+                      : 'Вернуться к редактированию'
+                  }
+                >
+                  {isEditMode ? <Eye size={15} /> : <Edit3 size={15} />}
+                  <span className="hide-sm">{isEditMode ? 'Игра' : 'Редактор'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="icon-pill-btn btn-add-art-toolbar"
+                  onClick={handleAddArtQuick}
+                  title="Добавить или выбрать арт / гравюру в пустую ячейку"
+                >
+                  <ImagePlus size={15} />
+                  <span className="hide-sm">+ Арт</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="btn-seal-magic"
+                  onClick={handleSealScreen}
+                  title="Магически заполнить все пустые ячейки рунами и артами"
+                >
+                  <Sparkles size={15} />
+                  <span>{activeTemplate?.sealed ? 'Новые руны' : 'Создать ширму'}</span>
+                </button>
+              </>
+            )}
+
+            {/* Theme & Surface Style Popover (consolidated so the top bar stays clean) */}
+            <div className="theme-picker-wrap">
+              <button
+                type="button"
+                className="icon-pill-btn"
+                onClick={() => setThemeMenuOpen((v) => !v)}
+                title="Цветовая схема и стиль блоков"
+              >
+                <Palette size={15} />
+                <span className="hide-md">Стиль</span>
+                <span
+                  className="theme-dot"
+                  style={{ background: theme.accent }}
+                />
+              </button>
+
+              {themeMenuOpen && (
+                <div className="theme-dropdown" onMouseLeave={() => setThemeMenuOpen(false)}>
+                  {mode === 'digital' && (
+                    <div className="theme-dropdown-surface">
+                      <div className="theme-dropdown-title">Стиль блоков</div>
+                      <div className="surface-mini-row">
+                        {(
+                          [
+                            ['hearthstone', 'Скрижали'],
+                            ['minimal', 'Минимал'],
+                            ['parchment', 'Пергамент'],
+                          ] as Array<[DigitalSurfaceStyle, string]>
+                        ).map(([styleId, label]) => (
+                          <button
+                            key={styleId}
+                            type="button"
+                            className={activeTemplate?.surfaceStyle === styleId ? 'active' : ''}
+                            onClick={() => {
+                              sound.playUiTick();
+                              updateActiveTemplate((tpl) => ({ ...tpl, surfaceStyle: styleId }));
+                            }}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="theme-dropdown-title">Цветовая гамма</div>
+                  {(Object.keys(COLOR_THEMES) as ColorThemeId[]).map((tid) => {
+                    const t = COLOR_THEMES[tid];
+                    return (
+                      <button
+                        key={tid}
+                        type="button"
+                        className={`theme-opt ${activeTemplate?.themeId === tid ? 'active' : ''}`}
+                        onClick={() => {
+                          sound.playUiTick();
+                          updateActiveTemplate((tpl) => ({ ...tpl, themeId: tid }));
+                          setThemeMenuOpen(false);
+                        }}
+                      >
+                        <span
+                          className="theme-swatch"
+                          style={{
+                            background: `linear-gradient(135deg, ${t.accent} 50%, ${t.headingColor} 50%)`,
+                          }}
+                        />
+                        <div className="theme-opt-info">
+                          <strong>{t.name}</strong>
+                          <small>{t.description}</small>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="icon-pill-btn"
+              onClick={() => setSoundEnabled((v) => !v)}
+              title={soundEnabled ? 'Выключить звуки камня и свитков' : 'Включить звуки'}
+            >
+              {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+            </button>
+          </div>
+        </header>
+
+        {/* ================= COMPACT TEMPLATES TAB STRIP (NO HORIZONTAL OVERFLOW) ================= */}
+        <div className="templates-bar no-print">
+          <div className="templates-tabs">
+            <span className="tpl-badge" title="Доступно до 5 шаблонов">
+              <Layers size={12} />
+              {modeTemplates.length}/{MAX_TEMPLATES_PER_MODE}
+            </span>
+            {modeTemplates.map((tpl) => {
+              const isActive = tpl.id === activeTemplate?.id;
+              return (
+                <div
+                  key={tpl.id}
+                  className={`tpl-tab ${isActive ? 'active' : ''}`}
+                  onClick={() => {
+                    sound.playUiTick();
+                    setActiveTemplateIdByMode((prev) => ({ ...prev, [mode]: tpl.id }));
+                  }}
+                  title={tpl.name}
+                >
+                  <span
+                    className="tpl-tab-name"
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      handleRenameTemplate();
+                    }}
+                  >
+                    {tpl.name}
+                  </span>
+                  {modeTemplates.length > 1 && (
+                    <button
+                      type="button"
+                      className="tpl-del"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteTemplate(tpl.id);
+                      }}
+                      title="Удалить шаблон"
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+
+            {modeTemplates.length < MAX_TEMPLATES_PER_MODE && (
+              <button
+                type="button"
+                className="tpl-add-btn"
+                onClick={handleCreateTemplate}
+                title="Создать новый шаблон (максимум 5)"
+              >
+                <Plus size={13} />
+              </button>
+            )}
+          </div>
+
+          <div className="templates-utils">
+            <div
+              className={`occupancy-pill ${
+                occupancy.freeCells === 0
+                  ? 'is-full'
+                  : occupancy.percent >= 80
+                    ? 'is-near-full'
+                    : ''
+              }`}
+              title={`На текущей странице размещено блоков: ${occupancy.blockCount}. Занято ${occupancy.usedCells} из ${occupancy.totalCells} ячеек сетки.`}
+            >
+              <span><strong>{occupancy.blockCount}</strong> бл.</span>
+              <span className="occ-sep">·</span>
+              <span>
+                <strong>{occupancy.usedCells}/{occupancy.totalCells}</strong> яч.
+              </span>
+            </div>
+
+            <div className="tpl-menu-wrap">
+              <button
+                type="button"
+                className="tpl-util-btn"
+                onClick={() => setTplMenuOpen((v) => !v)}
+                title="Действия с шаблоном (переименовать, экспорт, импорт)"
+              >
+                <MoreHorizontal size={15} />
+              </button>
+
+              {tplMenuOpen && (
+                <div className="tpl-menu-dropdown" onMouseLeave={() => setTplMenuOpen(false)}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTplMenuOpen(false);
+                      handleRenameTemplate();
+                    }}
+                  >
+                    <Edit3 size={13} /> Переименовать шаблон
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTplMenuOpen(false);
+                      if (activeTemplate) exportTemplateBundle(activeTemplate, customRules);
+                    }}
+                  >
+                    <Download size={13} /> Экспорт набора (JSON)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTplMenuOpen(false);
+                      importInputRef.current?.click();
+                    }}
+                  >
+                    <Upload size={13} /> Импорт набора (JSON)
+                  </button>
+                  {mode === 'print' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTplMenuOpen(false);
+                        handleRestore4RefSheets();
+                      }}
+                    >
+                      <Layers size={13} /> Загрузить 4 листа 5e24
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <input
+              ref={importInputRef}
+              type="file"
+              accept="application/json"
+              style={{ display: 'none' }}
+              onChange={handleImportJson}
+            />
+          </div>
+        </div>
+
+        {/* ================= MAIN WORKSPACE ================= */}
+        <div className="workspace-body">
+          <div className="no-print">
+            <RuleLibraryDrawer
+              rules={allRules}
+              placedRuleCounts={placedRuleCounts}
+              occupancy={occupancy}
+              isOpen={isLibraryOpen}
+              onClose={() => setIsLibraryOpen(false)}
+              onAddRule={(r) => handleAddRule(r)}
+              onDragStartRule={handleDragStartLibraryRule}
+              onOpenCustomModal={() => {
+                setEditingCustomRule(null);
+                setIsCustomModalOpen(true);
+              }}
+              onEditCustomRule={(r) => {
+                setEditingCustomRule(r);
+                setIsCustomModalOpen(true);
+              }}
+              onDeleteCustomRule={handleDeleteCustomRule}
+            />
+          </div>
+
+          <main className="canvas-stage">
+            {mode === 'digital' && activeTemplate ? (
+              <div className="digital-board-scroller">
+                <div
+                  ref={gridRef}
+                  className={`digital-grid ${isEditMode ? 'edit-mode' : 'play-mode'} style-${activeTemplate.surfaceStyle} ${
+                    activeTemplate.blocks.some((b) => (b.scrollExpanded ?? 0) > 0)
+                      ? 'has-unrolled-scroll'
+                      : ''
+                  }`}
+                  style={{
+                    gridTemplateColumns: `repeat(${activeTemplate.cols}, minmax(0, 1fr))`,
+                    gridTemplateRows: `repeat(${activeTemplate.rows}, minmax(150px, 1fr))`,
+                  }}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={handleDropLibraryRule}
+                >
+                  {/* Clickable empty cells in edit mode so users can add art directly! */}
+                  {isEditMode && (
+                    <div
+                      className="grid-guides-layer"
+                      style={{
+                        gridTemplateColumns: `repeat(${activeTemplate.cols}, minmax(0, 1fr))`,
+                        gridTemplateRows: `repeat(${activeTemplate.rows}, minmax(150px, 1fr))`,
+                      }}
+                    >
+                      {Array.from({ length: activeTemplate.cols * activeTemplate.rows }).map(
+                        (_, idx) => {
+                          const cx = idx % activeTemplate.cols;
+                          const cy = Math.floor(idx / activeTemplate.cols);
+                          return (
+                            <button
+                              key={`cell-${idx}`}
+                              type="button"
+                              className="grid-guide-cell clickable-empty-cell"
+                              onClick={() => handleAddArtAtCell(cx, cy)}
+                              title="Нажмите, чтобы добавить арт или руну в эту пустую ячейку"
+                            >
+                              <span className="empty-cell-art-cue">
+                                <ImagePlus size={15} /> + Арт
+                              </span>
+                            </button>
+                          );
+                        },
+                      )}
+                    </div>
+                  )}
+
+                  {/* Drag / resize snap preview */}
+                  {dragGhost && (
+                    <div
+                      className={`grid-drag-ghost ${dragGhost.invalid ? 'is-invalid' : ''}`}
+                      style={{
+                        gridColumn: `${dragGhost.x + 1} / span ${dragGhost.w}`,
+                        gridRow: `${dragGhost.y + 1} / span ${dragGhost.h}`,
+                      }}
+                    >
+                      <span>
+                        {dragGhost.invalid ? 'Занято!' : `${dragGhost.w}×${dragGhost.h}`}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Manifested Runes / Stone Bas-Reliefs in empty cells */}
+                  {activeTemplate.fillers.map((filler) => (
+                    <RuneArt
+                      key={filler.id}
+                      filler={filler}
+                      mode={
+                        activeTemplate.surfaceStyle === 'parchment'
+                          ? 'parchment'
+                          : activeTemplate.surfaceStyle === 'minimal'
+                            ? 'minimal'
+                            : 'stone'
+                      }
+                      onPickArt={handlePickFillerArt}
+                    />
+                  ))}
+
+                  {/* Placed Stone Tablet / Scroll Rule Cards */}
+                  {activeTemplate.blocks.map((block) => {
+                    const rule = rulesById[block.ruleId];
+                    if (!rule) return null;
+                    return (
+                      <ScreenCard
+                        key={block.instanceId}
+                        block={block}
+                        rule={rule}
+                        allRules={allRules}
+                        cols={activeTemplate.cols}
+                        rows={activeTemplate.rows}
+                        surfaceStyle={activeTemplate.surfaceStyle}
+                        isEditMode={isEditMode}
+                        onUpdate={handleUpdateBlock}
+                        onResizeBlock={handleResizeBlock}
+                        onRemove={handleRemoveBlock}
+                        onStartDrag={(id, e) => startPointerOp('drag', id, e)}
+                        onStartResize={(id, e) => startPointerOp('resize', id, e)}
+                        isDragging={dragGhost?.instanceId === block.instanceId}
+                      />
+                    );
+                  })}
+
+                  {/* Empty canvas prompt if no blocks placed */}
+                  {activeTemplate.blocks.length === 0 && (
+                    <div className="empty-board-prompt">
+                      <Sparkles size={28} />
+                      <h3>Пустая ширма готова к сборке</h3>
+                      <p>
+                        Перетащите правила из левой библиотеки или нажмите <strong>+</strong>,
+                        затем нажмите <strong>«Создать ширму»</strong>, чтобы проявить руны в
+                        пустых ячейках.
+                      </p>
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        onClick={() => setIsLibraryOpen(true)}
+                      >
+                        Открыть библиотеку правил
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              activeTemplate && (
+                <PrintSheetView
+                  template={activeTemplate}
+                  rulesById={rulesById}
+                  onChangeFormat={handleChangePrintFormat}
+                  onTidyLayout={handleTidyPrintLayout}
+                  onUpdateBlock={handleUpdateBlock}
+                  onRemoveBlock={handleRemoveBlock}
+                  onSealScreen={handleSealScreen}
+                  onAddArtQuick={handleAddArtQuick}
+                  onAddArtAtCell={handleAddArtAtCell}
+                  onPickFillerArt={handlePickFillerArt}
+                  onStartDrag={(id, e) => startPointerOp('drag', id, e)}
+                  onStartResize={(id, e) => startPointerOp('resize', id, e)}
+                  dragGhost={dragGhost}
+                  gridRef={gridRef}
+                  onDropLibraryRule={handleDropLibraryRule}
+                />
+              )
+            )}
+          </main>
+        </div>
+
+        {/* Custom Block / Table Modal */}
+        <CustomBlockModal
+          isOpen={isCustomModalOpen}
+          editingRule={editingCustomRule}
+          onClose={() => {
+            setIsCustomModalOpen(false);
+            setEditingCustomRule(null);
+          }}
+          onSave={handleSaveCustomRule}
+        />
+
+        {/* Visual Art & Rune Picker Modal */}
+        <ArtPickerModal
+          filler={activePickingFiller}
+          cols={activeTemplate?.cols ?? 6}
+          rows={activeTemplate?.rows ?? 4}
+          blocks={activeTemplate?.blocks ?? []}
+          allFillers={activeTemplate?.fillers ?? []}
+          isDigitalMode={mode === 'digital'}
+          onClose={() => setPickingFillerId(null)}
+          onSelect={handleUpdateFiller}
+          onRemoveFiller={handleRemoveFiller}
+        />
+
+        {/* Floating Toast */}
+        {toast && <div className="toast-banner no-print">{toast}</div>}
+      </div>
+    </GlossaryProvider>
+  );
+};
+
+export default App;

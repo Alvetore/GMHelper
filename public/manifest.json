@@ -1,0 +1,16 @@
+{
+  "name": "Скрижаль Мастера — Ширма D&D 5e24",
+  "short_name": "Ширма GM",
+  "description": "Электронная и печатная ширма Мастера Подземелий для D&D 5e 2024",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0e1015",
+  "theme_color": "#0e1015",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
