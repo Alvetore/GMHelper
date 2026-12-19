@@ -59,14 +59,19 @@ export const GlossaryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (!entry) return;
       cancelClose();
 
+      const isMobile = window.innerWidth <= 680;
       const cardWidth = Math.min(340, window.innerWidth - 24);
       let x = anchorRect.left + anchorRect.width / 2 - cardWidth / 2;
       x = Math.max(12, Math.min(window.innerWidth - cardWidth - 12, x));
 
       const spaceBelow = window.innerHeight - anchorRect.bottom;
-      const y = spaceBelow > 210 ? anchorRect.bottom + 8 : Math.max(12, anchorRect.top - 190);
+      const y = isMobile
+        ? 0
+        : spaceBelow > 210
+          ? anchorRect.bottom + 8
+          : Math.max(12, anchorRect.top - 190);
 
-      setTooltip({ entry, x, y, pinned });
+      setTooltip({ entry, x, y, pinned: isMobile ? true : pinned });
     },
     [cancelClose],
   );
@@ -100,7 +105,11 @@ export const GlossaryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         <div
           ref={cardRef}
           className={`glossary-popover ${meta.colorClass}`}
-          style={{ left: tooltip.x, top: tooltip.y }}
+          style={
+            typeof window !== 'undefined' && window.innerWidth <= 680
+              ? undefined
+              : { left: tooltip.x, top: tooltip.y }
+          }
           onMouseEnter={cancelClose}
           onMouseLeave={scheduleClose}
           role="tooltip"

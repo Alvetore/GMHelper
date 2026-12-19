@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { BookOpen, ImagePlus, Pencil, Plus, Search, Sparkles, Star, X } from 'lucide-react';
+import { BookOpen, Bug, Heart, ImagePlus, Pencil, Plus, Search, Sparkles, Star, X } from 'lucide-react';
 import { RULE_CATEGORY_LABELS } from '../data/themes';
 import { RuleBlock, RuleCategory, RuleSource } from '../types';
 
@@ -296,6 +296,26 @@ export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
               );
             })
           )}
+        </div>
+
+        {/* Mobile-only community links tucked cleanly inside drawer footer */}
+        <div className="library-mobile-footer">
+          <a
+            href="https://t.me/AlvetorChat"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="lib-foot-btn lib-foot-bug"
+          >
+            <Bug size={14} /> Ошибка / Чат
+          </a>
+          <a
+            href="https://boosty.to/alvetor"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="lib-foot-btn lib-foot-boosty"
+          >
+            <Heart size={14} /> Поддержать
+          </a>
         </div>
       </aside>
     </>

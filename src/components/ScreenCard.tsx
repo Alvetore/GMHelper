@@ -1,5 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   ChevronDown,
   ChevronUp,
   GripVertical,
@@ -23,6 +25,10 @@ interface ScreenCardProps {
   rows: number;
   surfaceStyle: DigitalSurfaceStyle;
   isEditMode: boolean;
+  isMobileStack?: boolean;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
+  onMoveOrder?: (instanceId: string, direction: -1 | 1) => void;
   onUpdate: (instanceId: string, patch: Partial<PlacedBlock>) => void;
   onResizeBlock: (instanceId: string, nextW: number, nextH: number) => void;
   onRemove: (instanceId: string) => void;
@@ -50,6 +56,10 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
   cols,
   surfaceStyle,
   isEditMode,
+  isMobileStack = false,
+  canMoveUp = false,
+  canMoveDown = false,
+  onMoveOrder,
   onUpdate,
   onResizeBlock,
   onRemove,
@@ -182,6 +192,7 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
       className={[
         'screen-card-slot',
         `surface-${surfaceStyle}`,
+        isMobileStack ? 'is-mobile-stack-card' : '',
         isDragging ? 'is-dragging' : '',
         isExpanded ? 'is-scroll-unrolled' : '',
         isCollapsed ? 'is-collapsed' : '',
@@ -189,13 +200,17 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
       ]
         .filter(Boolean)
         .join(' ')}
-      style={{
-        gridColumn: `${block.x + 1} / span ${block.w}`,
-        gridRow: `${block.y + 1} / span ${effectiveRowSpan}`,
-        ['--extra-rows' as string]: isExpanded ? block.scrollExpanded ?? 2 : 0,
-      }}
-      onPointerMove={isPseudo3D ? handle3DPointerMove : undefined}
-      onPointerLeave={isPseudo3D ? reset3DTilt : undefined}
+      style={
+        isMobileStack
+          ? undefined
+          : {
+              gridColumn: `${block.x + 1} / span ${block.w}`,
+              gridRow: `${block.y + 1} / span ${effectiveRowSpan}`,
+              ['--extra-rows' as string]: isExpanded ? block.scrollExpanded ?? 2 : 0,
+            }
+      }
+      onPointerMove={isPseudo3D && !isMobileStack ? handle3DPointerMove : undefined}
+      onPointerLeave={isPseudo3D && !isMobileStack ? reset3DTilt : undefined}
     >
       <div className="tablet-flip-stage">
         {/* ================= FRONT FACE ================= */}
@@ -209,29 +224,54 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
           <span className="stone-rivet bl" aria-hidden="true" />
           <span className="stone-rivet br" aria-hidden="true" />
 
-          {/* Header Bar (also Drag Handle) */}
+          {/* Header Bar (also Drag Handle on desktop, tap-friendly on mobile) */}
           <div
             className="tablet-header"
             onPointerDown={(e) => {
+              if (isMobileStack) return;
               if ((e.target as HTMLElement).closest('button')) return;
               onStartDrag(block.instanceId, e);
             }}
           >
             <div className="tablet-title-group">
-              <span className="drag-grip" title="Перетащить скрижаль">
-                <GripVertical size={14} />
-              </span>
+              {!isMobileStack && (
+                <span className="drag-grip" title="Перетащить скрижаль">
+                  <GripVertical size={14} />
+                </span>
+              )}
               <div className="tablet-title-text">
                 <span className="tablet-title" title={rule.title}>
                   {rule.title}
                 </span>
-                {rule.enTitle && block.w >= 3 && (
+                {rule.enTitle && (isMobileStack || block.w >= 3) && (
                   <span className="tablet-en">[{rule.enTitle}]</span>
                 )}
               </div>
             </div>
 
             <div className="tablet-actions">
+              {isMobileStack && isEditMode && onMoveOrder && (
+                <>
+                  <button
+                    type="button"
+                    className="tablet-icon-btn"
+                    onClick={() => onMoveOrder(block.instanceId, -1)}
+                    disabled={!canMoveUp}
+                    title="Поднять выше"
+                  >
+                    <ArrowUp size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="tablet-icon-btn"
+                    onClick={() => onMoveOrder(block.instanceId, 1)}
+                    disabled={!canMoveDown}
+                    title="Опустить ниже"
+                  >
+                    <ArrowDown size={13} />
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 className="tablet-icon-btn"
@@ -311,8 +351,8 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
             </div>
           )}
 
-          {/* Quick mobile/desktop size controls + corner drag resize handle */}
-          {isEditMode && !isCollapsed && (
+          {/* Quick mobile/desktop size controls + 8-direction resize handles (grid mode only) */}
+          {isEditMode && !isCollapsed && !isMobileStack && (
             <>
               <div className="touch-resize-bar">
                 <span className="size-pill" title="Размер в клетках">

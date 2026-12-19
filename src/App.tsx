@@ -9,6 +9,8 @@ import {
   Heart,
   ImagePlus,
   Layers,
+  LayoutGrid,
+  LayoutList,
   Maximize,
   Monitor,
   MoreHorizontal,
@@ -108,6 +110,10 @@ export const App: React.FC = () => {
   const [isLibraryOpen, setIsLibraryOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
   );
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 768 : false,
+  );
+  const [mobileLayout, setMobileLayout] = useState<'stack' | 'grid'>('stack');
   const [isEditMode, setIsEditMode] = useState<boolean>(true);
   const [isCustomModalOpen, setIsCustomModalOpen] = useState<boolean>(false);
   const [editingCustomRule, setEditingCustomRule] = useState<RuleBlock | null>(null);
@@ -159,6 +165,12 @@ export const App: React.FC = () => {
     loadAllUserImages().then(setUserImages).catch(() => {});
   }, []);
 
+  useEffect(() => {
+    const onResize = () => setIsMobileViewport(window.innerWidth <= 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   const userImagesById = useMemo(
     () => Object.fromEntries(userImages.map((img) => [img.id, img.dataUrl])),
     [userImages],
@@ -179,6 +191,8 @@ export const App: React.FC = () => {
     const targetId = activeTemplateIdByMode[mode];
     return modeTemplates.find((t) => t.id === targetId) ?? modeTemplates[0];
   }, [modeTemplates, activeTemplateIdByMode, mode]);
+
+  const useMobileStack = mode === 'digital' && isMobileViewport && mobileLayout === 'stack';
 
   // Natural pixel canvas for the Digital GM Screen
   const digitalBoardNaturalW = (activeTemplate?.cols ?? 6) * 218;
@@ -256,6 +270,21 @@ export const App: React.FC = () => {
       );
     },
     [activeTemplate],
+  );
+
+  const handleMoveMobileBlockOrder = useCallback(
+    (instanceId: string, direction: -1 | 1) => {
+      sound.playUiTick();
+      updateActiveTemplate((tpl) => {
+        const idx = tpl.blocks.findIndex((b) => b.instanceId === instanceId);
+        const targetIdx = idx + direction;
+        if (idx === -1 || targetIdx < 0 || targetIdx >= tpl.blocks.length) return tpl;
+        const copy = [...tpl.blocks];
+        [copy[idx], copy[targetIdx]] = [copy[targetIdx], copy[idx]];
+        return { ...tpl, blocks: copy };
+      });
+    },
+    [updateActiveTemplate],
   );
 
   // Placed rule counts & real-time occupancy summary
@@ -1036,7 +1065,7 @@ export const App: React.FC = () => {
           <div className="top-bar-left">
             <button
               type="button"
-              className={`icon-pill-btn ${isLibraryOpen ? 'active' : ''}`}
+              className={`icon-pill-btn hide-mobile-top ${isLibraryOpen ? 'active' : ''}`}
               onClick={() => {
                 sound.playUiTick();
                 setIsLibraryOpen((v) => !v);
@@ -1103,7 +1132,7 @@ export const App: React.FC = () => {
 
                 <button
                   type="button"
-                  className={`icon-pill-btn ${!isEditMode ? 'active' : ''}`}
+                  className={`icon-pill-btn hide-mobile-top ${!isEditMode ? 'active' : ''}`}
                   onClick={() => {
                     sound.playUiTick();
                     setIsEditMode((v) => !v);
@@ -1120,7 +1149,7 @@ export const App: React.FC = () => {
 
                 <button
                   type="button"
-                  className="icon-pill-btn btn-add-art-toolbar"
+                  className="icon-pill-btn btn-add-art-toolbar hide-mobile-top"
                   onClick={handleAddArtQuick}
                   title="Добавить или выбрать арт / гравюру в пустую ячейку"
                 >
@@ -1130,7 +1159,7 @@ export const App: React.FC = () => {
 
                 <button
                   type="button"
-                  className="btn-seal-magic"
+                  className="btn-seal-magic hide-mobile-top"
                   onClick={handleSealScreen}
                   title="Автоматически заполнить ВСЕ пустые ячейки уникальными артами и рунами без повторов"
                 >
@@ -1290,7 +1319,7 @@ export const App: React.FC = () => {
           </div>
 
           <div className="templates-utils">
-            {mode === 'digital' && (
+            {mode === 'digital' && !useMobileStack && (
               <div
                 className="print-zoom-group digital-zoom-group"
                 title="Масштаб электронной ширмы (или Ctrl + колёсико мыши)"
@@ -1439,7 +1468,78 @@ export const App: React.FC = () => {
           </div>
 
           <main className="canvas-stage">
-            {mode === 'digital' && activeTemplate ? (
+            {mode === 'digital' && activeTemplate && useMobileStack ? (
+              <div className={`mobile-deck-scroller bg-${activeTemplate.surfaceStyle}`}>
+                <div className={`mobile-cards-deck style-${activeTemplate.surfaceStyle}`}>
+                  {activeTemplate.blocks.length === 0 ? (
+                    <div className="empty-board-prompt mobile-empty-prompt">
+                      <Sparkles size={26} />
+                      <h3>Пустая ширма готова</h3>
+                      <p>
+                        Нажмите <strong>«Правила»</strong> внизу, чтобы добавить таблицы 5e24,
+                        свои заметки или карту.
+                      </p>
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        onClick={() => setIsLibraryOpen(true)}
+                      >
+                        Открыть библиотеку правил
+                      </button>
+                    </div>
+                  ) : (
+                    activeTemplate.blocks.map((block, bIdx) => {
+                      const rule = rulesById[block.ruleId];
+                      if (!rule) return null;
+                      return (
+                        <ScreenCard
+                          key={block.instanceId}
+                          block={block}
+                          rule={rule}
+                          allRules={allRules}
+                          userImagesById={userImagesById}
+                          cols={activeTemplate.cols}
+                          rows={activeTemplate.rows}
+                          surfaceStyle={activeTemplate.surfaceStyle}
+                          isEditMode={isEditMode}
+                          isMobileStack
+                          canMoveUp={bIdx > 0}
+                          canMoveDown={bIdx < activeTemplate.blocks.length - 1}
+                          onMoveOrder={handleMoveMobileBlockOrder}
+                          onUpdate={handleUpdateBlock}
+                          onResizeBlock={handleResizeBlock}
+                          onRemove={handleRemoveBlock}
+                          onStartDrag={(id, e) => startPointerOp('drag', id, e)}
+                          onStartResize={(id, dir, e) => startPointerOp('resize', id, e, dir)}
+                        />
+                      );
+                    })
+                  )}
+
+                  {/* Decorative Arts / Runes strip at the bottom of the mobile deck */}
+                  {activeTemplate.fillers.length > 0 && (
+                    <div className="mobile-art-gallery-strip">
+                      {activeTemplate.fillers.map((filler) => (
+                        <div key={filler.id} className="mobile-art-slot">
+                          <RuneArt
+                            filler={filler}
+                            mode={
+                              activeTemplate.surfaceStyle === 'parchment'
+                                ? 'parchment'
+                                : activeTemplate.surfaceStyle === 'minimal'
+                                  ? 'minimal'
+                                  : 'stone'
+                            }
+                            userImagesById={userImagesById}
+                            onPickArt={handlePickFillerArt}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : mode === 'digital' && activeTemplate ? (
               <div
                 ref={digitalScrollerRef}
                 className={`digital-board-scroller bg-${activeTemplate.surfaceStyle}`}
@@ -1631,7 +1731,78 @@ export const App: React.FC = () => {
           onRemoveFiller={handleRemoveFiller}
         />
 
-        {/* Floating Support & Feedback Dock (hidden on print) */}
+        {/* Mobile Bottom Thumb Navigation Bar (only on phones/narrow tablets <= 768px) */}
+        <nav className="mobile-bottom-bar no-print" aria-label="Быстрые действия">
+          <button
+            type="button"
+            className={`mob-nav-btn ${isLibraryOpen ? 'active' : ''}`}
+            onClick={() => {
+              sound.playUiTick();
+              setIsLibraryOpen((v) => !v);
+            }}
+          >
+            <BookOpen size={18} />
+            <span>Правила</span>
+          </button>
+
+          <button
+            type="button"
+            className="mob-nav-btn"
+            onClick={handleAddArtQuick}
+          >
+            <ImagePlus size={18} />
+            <span>+ Арт</span>
+          </button>
+
+          <button
+            type="button"
+            className="mob-nav-btn accent"
+            onClick={handleSealScreen}
+          >
+            <Sparkles size={18} />
+            <span>{activeTemplate?.sealed ? 'Арты ↻' : 'Арты'}</span>
+          </button>
+
+          {mode === 'digital' ? (
+            <>
+              <button
+                type="button"
+                className={`mob-nav-btn ${mobileLayout === 'grid' ? 'active' : ''}`}
+                onClick={() => {
+                  sound.playUiTick();
+                  setMobileLayout((prev) => (prev === 'stack' ? 'grid' : 'stack'));
+                }}
+                title="Переключить между мобильной лентой и сеткой 6×4"
+              >
+                {mobileLayout === 'stack' ? <LayoutGrid size={18} /> : <LayoutList size={18} />}
+                <span>{mobileLayout === 'stack' ? 'Сетка' : 'Лента'}</span>
+              </button>
+
+              <button
+                type="button"
+                className={`mob-nav-btn ${!isEditMode ? 'active' : ''}`}
+                onClick={() => {
+                  sound.playUiTick();
+                  setIsEditMode((v) => !v);
+                }}
+              >
+                {isEditMode ? <Eye size={18} /> : <Edit3 size={18} />}
+                <span>{isEditMode ? 'Игра' : 'Ред.'}</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="mob-nav-btn"
+              onClick={handleTidyPrintLayout}
+            >
+              <LayoutGrid size={18} />
+              <span>Ровно</span>
+            </button>
+          )}
+        </nav>
+
+        {/* Floating Support & Feedback Dock (desktop only; on mobile moved to Library drawer footer) */}
         <div className="community-dock no-print">
           <a
             href="https://t.me/AlvetorChat"
