@@ -7,6 +7,7 @@ import {
   Heading2,
   Heading3,
   Highlighter,
+  Image as ImageIcon,
   Italic,
   LayoutList,
   List,
@@ -25,6 +26,7 @@ import { RuleContentView } from './RuleContentView';
 interface CustomBlockModalProps {
   isOpen: boolean;
   editingRule?: RuleBlock | null;
+  userImagesById?: Record<string, string>;
   onClose: () => void;
   onSave: (rule: RuleBlock, isEdit: boolean) => void;
 }
@@ -40,10 +42,11 @@ const DEFAULT_FREE_TEXT = `## Правило локации
 export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
   isOpen,
   editingRule,
+  userImagesById,
   onClose,
   onSave,
 }) => {
-  const [kind, setKind] = useState<'text' | 'table' | 'both'>('text');
+  const [kind, setKind] = useState<'text' | 'table' | 'both' | 'image'>('text');
   const [title, setTitle] = useState('');
   const [enTitle, setEnTitle] = useState('');
   const [category, setCategory] = useState<RuleCategory>('gm-tools');
@@ -58,6 +61,10 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
     ['3–4', 'Камнепад на тропе (лежащий ничком при провале)', 'Сл 13 / `2к6`'],
     ['5–6', 'Тайник путника с зелье лечения', 'Анализ Сл 12'],
   ]);
+  const [imageId, setImageId] = useState<string | undefined>(undefined);
+  const [imageSrc, setImageSrc] = useState<string | undefined>(undefined);
+  const [imageCaption, setImageCaption] = useState('');
+  const [imageFit, setImageFit] = useState<'contain' | 'cover'>('contain');
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -72,12 +79,25 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
       setH(editingRule.defaultSize.h);
       setBackNote(editingRule.detailedBack?.paragraphs.join('\n') ?? '');
 
+      const imgSec = editingRule.sections.find((s) => s.type === 'image');
       const textSec = editingRule.sections.find((s) => s.type === 'text');
       const tblSec = editingRule.sections.find((s) => s.type === 'table');
 
-      if (textSec && tblSec) setKind('both');
-      else if (tblSec) setKind('table');
-      else setKind('text');
+      if (imgSec && imgSec.type === 'image') {
+        setKind('image');
+        setImageId(imgSec.imageId);
+        setImageSrc(imgSec.src);
+        setImageCaption(imgSec.caption ?? '');
+        setImageFit(imgSec.fit ?? 'contain');
+      } else {
+        setImageId(undefined);
+        setImageSrc(undefined);
+        setImageCaption('');
+        setImageFit('contain');
+        if (textSec && tblSec) setKind('both');
+        else if (tblSec) setKind('table');
+        else setKind('text');
+      }
 
       if (textSec && textSec.type === 'text') {
         setRichMarkdown(
@@ -109,26 +129,40 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
       setRichMarkdown(DEFAULT_FREE_TEXT);
       setBackNote('');
       setTableCaption('');
+      setImageId(undefined);
+      setImageSrc(undefined);
+      setImageCaption('');
+      setImageFit('contain');
     }
   }, [isOpen, editingRule]);
 
   const previewRule = useMemo<RuleBlock>(() => {
     const sections: RuleContentSection[] = [];
-    if (kind === 'text' || kind === 'both') {
+    if (kind === 'image') {
       sections.push({
-        type: 'text',
-        paragraphs: [],
-        richMarkdown: richMarkdown.trim() || 'Введите текст блока...',
+        type: 'image',
+        imageId,
+        src: imageSrc,
+        caption: imageCaption.trim() || undefined,
+        fit: imageFit,
       });
-    }
-    if (kind === 'table' || kind === 'both') {
-      sections.push({
-        type: 'table',
-        compact: true,
-        caption: tableCaption.trim() || undefined,
-        headers: headers.map((col, idx) => col.trim() || `Кол. ${idx + 1}`),
-        rows: rows.map((r) => ({ kind: 'row' as const, cells: r })),
-      });
+    } else {
+      if (kind === 'text' || kind === 'both') {
+        sections.push({
+          type: 'text',
+          paragraphs: [],
+          richMarkdown: richMarkdown.trim() || 'Введите текст блока...',
+        });
+      }
+      if (kind === 'table' || kind === 'both') {
+        sections.push({
+          type: 'table',
+          compact: true,
+          caption: tableCaption.trim() || undefined,
+          headers: headers.map((col, idx) => col.trim() || `Кол. ${idx + 1}`),
+          rows: rows.map((r) => ({ kind: 'row' as const, cells: r })),
+        });
+      }
     }
 
     return {
@@ -142,7 +176,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
       sections,
       detailedBack: backNote.trim()
         ? {
-            title: 'Комментарий Мастера',
+            title: kind === 'image' ? `Заметки к карте «${title.trim() || 'Карта'}»` : 'Комментарий Мастера',
             paragraphs: backNote
               .split('\n')
               .map((l) => l.trim())
@@ -150,7 +184,24 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
           }
         : undefined,
     };
-  }, [kind, title, enTitle, category, w, h, richMarkdown, backNote, tableCaption, headers, rows, editingRule]);
+  }, [
+    kind,
+    title,
+    enTitle,
+    category,
+    w,
+    h,
+    richMarkdown,
+    backNote,
+    tableCaption,
+    headers,
+    rows,
+    imageId,
+    imageSrc,
+    imageCaption,
+    imageFit,
+    editingRule,
+  ]);
 
   if (!isOpen) return null;
 
@@ -253,29 +304,37 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
         <form onSubmit={handleSubmit} className="modal-composer-grid">
           {/* LEFT: EDITOR */}
           <div className="modal-form">
-            <div className="modal-kind-switch modal-kind-3">
-              <button
-                type="button"
-                className={`kind-btn ${kind === 'text' ? 'active' : ''}`}
-                onClick={() => setKind('text')}
-              >
-                <FileText size={14} /> Свободный текст
-              </button>
-              <button
-                type="button"
-                className={`kind-btn ${kind === 'table' ? 'active' : ''}`}
-                onClick={() => setKind('table')}
-              >
-                <Table2 size={14} /> Таблица
-              </button>
-              <button
-                type="button"
-                className={`kind-btn ${kind === 'both' ? 'active' : ''}`}
-                onClick={() => setKind('both')}
-              >
-                <LayoutList size={14} /> Текст + Таблица
-              </button>
-            </div>
+            {kind === 'image' ? (
+              <div className="modal-kind-switch">
+                <button type="button" className="kind-btn active" disabled>
+                  <ImageIcon size={14} /> Карта / Изображение
+                </button>
+              </div>
+            ) : (
+              <div className="modal-kind-switch modal-kind-3">
+                <button
+                  type="button"
+                  className={`kind-btn ${kind === 'text' ? 'active' : ''}`}
+                  onClick={() => setKind('text')}
+                >
+                  <FileText size={14} /> Свободный текст
+                </button>
+                <button
+                  type="button"
+                  className={`kind-btn ${kind === 'table' ? 'active' : ''}`}
+                  onClick={() => setKind('table')}
+                >
+                  <Table2 size={14} /> Таблица
+                </button>
+                <button
+                  type="button"
+                  className={`kind-btn ${kind === 'both' ? 'active' : ''}`}
+                  onClick={() => setKind('both')}
+                >
+                  <LayoutList size={14} /> Текст + Таблица
+                </button>
+              </div>
+            )}
 
             <div className="modal-row-2">
               <label className="field-label">
@@ -316,27 +375,52 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
               </label>
 
               <label className="field-label">
-                <span>Ширина (1–4)</span>
+                <span>Ширина (1–6)</span>
                 <input
                   type="number"
                   min={1}
-                  max={4}
+                  max={6}
                   value={w}
-                  onChange={(e) => setW(Math.max(1, Math.min(4, Number(e.target.value) || 2)))}
+                  onChange={(e) => setW(Math.max(1, Math.min(6, Number(e.target.value) || 2)))}
                 />
               </label>
 
               <label className="field-label">
-                <span>Высота (1–4)</span>
+                <span>Высота (1–6)</span>
                 <input
                   type="number"
                   min={1}
-                  max={4}
+                  max={6}
                   value={h}
-                  onChange={(e) => setH(Math.max(1, Math.min(4, Number(e.target.value) || 2)))}
+                  onChange={(e) => setH(Math.max(1, Math.min(6, Number(e.target.value) || 2)))}
                 />
               </label>
             </div>
+
+            {kind === 'image' && (
+              <div className="modal-row-2">
+                <label className="field-label">
+                  <span>Подпись под картой (необязательно)</span>
+                  <input
+                    type="text"
+                    value={imageCaption}
+                    onChange={(e) => setImageCaption(e.target.value)}
+                    placeholder="Например: Подземелье 1 клетка = 5 фт"
+                  />
+                </label>
+
+                <label className="field-label">
+                  <span>Масштабирование картинки</span>
+                  <select
+                    value={imageFit}
+                    onChange={(e) => setImageFit(e.target.value as 'contain' | 'cover')}
+                  >
+                    <option value="contain">Вписать целиком (без обрезки)</option>
+                    <option value="cover">Заполнить весь блок (обрезка краёв)</option>
+                  </select>
+                </label>
+              </div>
+            )}
 
             {(kind === 'text' || kind === 'both') && (
               <div className="rich-editor-box">
@@ -550,14 +634,20 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                 )}
               </div>
               <div className="preview-card-body">
-                <RuleContentView rule={previewRule} />
+                <RuleContentView rule={previewRule} userImagesById={userImagesById} />
               </div>
             </div>
             <p className="preview-hint">
-              Совет: можно смешивать <code>## Раздел</code>, <code>### Термин [EN]</code>,{' '}
-              <code>**жирный**</code>, <code>==акцент==</code>, <code>`2к6`</code>, списки{' '}
-              <code>-</code> и врезки <code>&gt;</code>. Все термины глоссария работают
-              автоматически!
+              {kind === 'image'
+                ? 'Изображение хранится локально в браузере (IndexedDB) и автоматически включается при экспорте набора в JSON.'
+                : (
+                  <>
+                    Совет: можно смешивать <code>## Раздел</code>, <code>### Термин [EN]</code>,{' '}
+                    <code>**жирный**</code>, <code>==акцент==</code>, <code>`2к6`</code>, списки{' '}
+                    <code>-</code> и врезки <code>&gt;</code>. Все термины глоссария работают
+                    автоматически!
+                  </>
+                )}
             </p>
           </div>
         </form>

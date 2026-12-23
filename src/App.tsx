@@ -19,6 +19,7 @@ import {
   Printer,
   Sparkles,
   Trash2,
+  Undo2,
   Upload,
   Volume2,
   VolumeX,
@@ -55,6 +56,7 @@ import {
   deleteUserImageRecord,
   importUserImageFile,
   loadAllUserImages,
+  saveUserImageRecord,
 } from './utils/userImages';
 import { createReferencePrintTemplates } from './data/presets';
 import { sound } from './utils/sound';
@@ -63,10 +65,12 @@ import {
   loadCustomRules,
   loadSoundEnabled,
   loadTemplates,
+  migrateTemplateArtPaths,
   saveCustomRules,
   saveSoundEnabled,
   saveTemplates,
 } from './utils/storage';
+import { handleExternalLinkClick } from './utils/externalLink';
 import { GlossaryProvider } from './components/GlossaryTooltip';
 import { RuleLibraryDrawer } from './components/RuleLibraryDrawer';
 import { ScreenCard } from './components/ScreenCard';
@@ -74,6 +78,7 @@ import { RuneArt } from './components/RuneArt';
 import { CustomBlockModal } from './components/CustomBlockModal';
 import { ArtPickerModal } from './components/ArtPickerModal';
 import { PrintSheetView } from './components/PrintSheetView';
+import { ConfirmDialogModal, DialogRequest } from './components/ConfirmDialogModal';
 
 interface PointerOp {
   kind: 'drag' | 'resize';
@@ -91,17 +96,23 @@ interface PointerOp {
 
 export const App: React.FC = () => {
   const [templates, setTemplates] = useState<ScreenTemplate[]>(() => loadTemplates());
+  const templatesRef = useRef<ScreenTemplate[]>(templates);
+  templatesRef.current = templates;
+  const [undoStack, setUndoStack] = useState<ScreenTemplate[][]>([]);
+  const pushUndoSnapshot = useCallback((snapshot: ScreenTemplate[]) => {
+    setUndoStack((stack) => [...stack.slice(-24), snapshot]);
+  }, []);
   const [customRules, setCustomRules] = useState<RuleBlock[]>(() => loadCustomRules());
   const [userImages, setUserImages] = useState<UserImageRecord[]>([]);
   const [mode, setMode] = useState<AppMode>('digital');
   const [activeTemplateIdByMode, setActiveTemplateIdByMode] = useState<Record<AppMode, string>>(
     () => {
-      const initial = loadTemplates();
-      const dig = initial.find((t) => t.mode === 'digital')?.id ?? initial[0].id;
-      const prt = initial.find((t) => t.mode === 'print')?.id ?? initial[0].id;
+      const dig = templates.find((t) => t.mode === 'digital')?.id ?? templates[0]?.id ?? '';
+      const prt = templates.find((t) => t.mode === 'print')?.id ?? templates[0]?.id ?? '';
       return { digital: dig, print: prt };
     },
   );
+  const [dialogRequest, setDialogRequest] = useState<DialogRequest | null>(null);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
     const enabled = loadSoundEnabled();
     sound.enabled = enabled;
@@ -147,14 +158,18 @@ export const App: React.FC = () => {
     }, 3200);
   }, []);
 
-  // Persist changes
+  // Persist changes (warn user cleanly if localStorage quota is exceeded)
   useEffect(() => {
-    saveTemplates(templates);
-  }, [templates]);
+    if (!saveTemplates(templates)) {
+      showToast('Не хватило места в хранилище браузера — экспортируйте ширму в JSON!');
+    }
+  }, [templates, showToast]);
 
   useEffect(() => {
-    saveCustomRules(customRules);
-  }, [customRules]);
+    if (!saveCustomRules(customRules)) {
+      showToast('Не удалось сохранить пользовательские блоки: память браузера переполнена.');
+    }
+  }, [customRules, showToast]);
 
   useEffect(() => {
     sound.enabled = soundEnabled;
@@ -259,8 +274,11 @@ export const App: React.FC = () => {
   const theme = COLOR_THEMES[activeTemplate?.themeId ?? 'obsidian-gold'];
 
   const updateActiveTemplate = useCallback(
-    (updater: (tpl: ScreenTemplate) => ScreenTemplate) => {
+    (updater: (tpl: ScreenTemplate) => ScreenTemplate, recordUndo = true) => {
       if (!activeTemplate) return;
+      if (recordUndo) {
+        pushUndoSnapshot(templatesRef.current);
+      }
       setTemplates((prev) =>
         prev.map((t) =>
           t.id === activeTemplate.id
@@ -269,8 +287,39 @@ export const App: React.FC = () => {
         ),
       );
     },
-    [activeTemplate],
+    [activeTemplate, pushUndoSnapshot],
   );
+
+  const handleUndo = useCallback(() => {
+    if (undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1];
+    setUndoStack((stack) => stack.slice(0, -1));
+    setTemplates(previous);
+    sound.playUiTick();
+    showToast('Последнее изменение отменено');
+  }, [undoStack, showToast]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== 'z') return;
+      if (isCustomModalOpen || Boolean(pickingFillerId) || Boolean(dialogRequest)) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (undoStack.length === 0) return;
+      e.preventDefault();
+      handleUndo();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [dialogRequest, handleUndo, isCustomModalOpen, pickingFillerId, undoStack.length]);
 
   const handleMoveMobileBlockOrder = useCallback(
     (instanceId: string, direction: -1 | 1) => {
@@ -377,13 +426,16 @@ export const App: React.FC = () => {
         patch.h !== undefined ||
         patch.collapsed !== undefined;
 
-      updateActiveTemplate((tpl) => ({
-        ...tpl,
-        blocks: tpl.blocks.map((b) =>
-          b.instanceId === instanceId ? { ...b, ...patch } : b,
-        ),
-        ...(geometryChanged ? { fillers: [], sealed: false } : {}),
-      }));
+      updateActiveTemplate(
+        (tpl) => ({
+          ...tpl,
+          blocks: tpl.blocks.map((b) =>
+            b.instanceId === instanceId ? { ...b, ...patch } : b,
+          ),
+          ...(geometryChanged ? { fillers: [], sealed: false } : {}),
+        }),
+        geometryChanged,
+      );
     },
     [updateActiveTemplate],
   );
@@ -881,6 +933,7 @@ export const App: React.FC = () => {
     }
     sound.playUiTick();
     const remaining = modeTemplates.filter((t) => t.id !== tplId);
+    pushUndoSnapshot(templatesRef.current);
     setTemplates((prev) => prev.filter((t) => t.id !== tplId));
     if (activeTemplate?.id === tplId && remaining[0]) {
       setActiveTemplateIdByMode((prev) => ({ ...prev, [mode]: remaining[0].id }));
@@ -889,10 +942,18 @@ export const App: React.FC = () => {
 
   const handleRenameTemplate = () => {
     if (!activeTemplate) return;
-    const next = window.prompt('Новое название шаблона:', activeTemplate.name);
-    if (next && next.trim()) {
-      updateActiveTemplate((tpl) => ({ ...tpl, name: next.trim() }));
-    }
+    setDialogRequest({
+      kind: 'prompt',
+      title: 'Переименовать шаблон',
+      initialValue: activeTemplate.name,
+      placeholder: 'Название ширмы или листа...',
+      confirmLabel: 'Сохранить',
+      onConfirm: (next) => {
+        if (next && next.trim()) {
+          updateActiveTemplate((tpl) => ({ ...tpl, name: next.trim() }));
+        }
+      },
+    });
   };
 
   const handleChangePrintFormat = (fmtId: PrintFormatId) => {
@@ -993,18 +1054,27 @@ export const App: React.FC = () => {
   };
 
   const handleRestore4RefSheets = () => {
-    if (!window.confirm('Загрузить 4 шаблона печатных листов по референсам D&D 5e24? Текущие печатные шаблоны будут заменены.')) {
-      return;
-    }
-    sound.playRuneChime();
-    const freshRefs = createReferencePrintTemplates();
-    setTemplates((prev) => [...prev.filter((t) => t.mode !== 'print'), ...freshRefs]);
-    setActiveTemplateIdByMode((prev) => ({ ...prev, print: freshRefs[0].id }));
-    showToast('Загружены 4 листа ширмы D&D 5e24 из референсов!');
+    setDialogRequest({
+      kind: 'confirm',
+      title: 'Загрузить 4 листа D&D 5e24',
+      message:
+        'Загрузить 4 шаблона печатных листов по референсам D&D 5e24? Текущие печатные шаблоны будут заменены (можно отменить через Ctrl+Z).',
+      confirmLabel: 'Загрузить',
+      danger: true,
+      onConfirm: () => {
+        sound.playRuneChime();
+        const freshRefs = createReferencePrintTemplates();
+        pushUndoSnapshot(templatesRef.current);
+        setTemplates((prev) => [...prev.filter((t) => t.mode !== 'print'), ...freshRefs]);
+        setActiveTemplateIdByMode((prev) => ({ ...prev, print: freshRefs[0].id }));
+        showToast('Загружены 4 листа ширмы D&D 5e24 из референсов!');
+      },
+    });
   };
 
   const handleDeleteCustomRule = (ruleId: string) => {
     setCustomRules((prev) => prev.filter((r) => r.id !== ruleId));
+    pushUndoSnapshot(templatesRef.current);
     setTemplates((prev) =>
       prev.map((t) => ({
         ...t,
@@ -1017,17 +1087,49 @@ export const App: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       try {
         const data = JSON.parse(String(reader.result));
         if (!data?.template?.blocks) throw new Error('invalid');
-        const imported: ScreenTemplate = {
+
+        // Restore any bundled local user images into IndexedDB so maps & custom arts appear immediately
+        let restoredImagesCount = 0;
+        if (Array.isArray(data.userImages) && data.userImages.length > 0) {
+          const validImages = data.userImages.filter(
+            (img: unknown): img is UserImageRecord =>
+              Boolean(
+                img &&
+                  typeof img === 'object' &&
+                  'id' in img &&
+                  'dataUrl' in img &&
+                  typeof (img as UserImageRecord).id === 'string' &&
+                  typeof (img as UserImageRecord).dataUrl === 'string',
+              ),
+          );
+          for (const img of validImages) {
+            try {
+              await saveUserImageRecord(img);
+              restoredImagesCount++;
+            } catch {
+              // ignore individual IndexedDB failure
+            }
+          }
+          if (validImages.length > 0) {
+            setUserImages((prev) => {
+              const map = new Map(prev.map((x) => [x.id, x]));
+              for (const img of validImages) map.set(img.id, img);
+              return Array.from(map.values()).sort((a, b) => b.createdAt - a.createdAt);
+            });
+          }
+        }
+
+        const imported: ScreenTemplate = migrateTemplateArtPaths({
           ...data.template,
           id: `imp-${Date.now()}`,
           mode,
           name: `${data.template.name} (импорт)`,
           updatedAt: Date.now(),
-        };
+        });
         if (Array.isArray(data.customRules) && data.customRules.length > 0) {
           setCustomRules((prev) => {
             const existingIds = new Set(prev.map((r) => r.id));
@@ -1038,7 +1140,11 @@ export const App: React.FC = () => {
         setTemplates((prev) => [...prev, imported]);
         setActiveTemplateIdByMode((prev) => ({ ...prev, [mode]: imported.id }));
         sound.playRuneChime();
-        showToast(`Импортирован набор «${data.template.name}»`);
+        showToast(
+          restoredImagesCount > 0
+            ? `Импортирован набор «${data.template.name}» (+${restoredImagesCount} изобр.)`
+            : `Импортирован набор «${data.template.name}»`,
+        );
       } catch {
         showToast('Не удалось прочитать файл шаблона JSON.');
       }
@@ -1379,6 +1485,21 @@ export const App: React.FC = () => {
               </span>
             </div>
 
+            <button
+              type="button"
+              className="tpl-util-btn tpl-undo-btn"
+              onClick={handleUndo}
+              disabled={undoStack.length === 0}
+              title={
+                undoStack.length > 0
+                  ? 'Отменить последнее изменение (Ctrl+Z)'
+                  : 'Нет действий для отмены'
+              }
+              aria-label="Отменить"
+            >
+              <Undo2 size={14} />
+            </button>
+
             <div className="tpl-menu-wrap">
               <button
                 type="button"
@@ -1404,7 +1525,9 @@ export const App: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setTplMenuOpen(false);
-                      if (activeTemplate) exportTemplateBundle(activeTemplate, customRules);
+                      if (activeTemplate) {
+                        exportTemplateBundle(activeTemplate, customRules, userImages);
+                      }
                     }}
                   >
                     <Download size={13} /> Экспорт набора (JSON)
@@ -1687,7 +1810,7 @@ export const App: React.FC = () => {
                   userImagesById={userImagesById}
                   onChangeFormat={handleChangePrintFormat}
                   onTidyLayout={handleTidyPrintLayout}
-                  onUpdateBlock={handleUpdateBlock}
+                  onResizeBlock={handleResizeBlock}
                   onRemoveBlock={handleRemoveBlock}
                   onSealScreen={handleSealScreen}
                   onAddArtQuick={handleAddArtQuick}
@@ -1708,11 +1831,18 @@ export const App: React.FC = () => {
         <CustomBlockModal
           isOpen={isCustomModalOpen}
           editingRule={editingCustomRule}
+          userImagesById={userImagesById}
           onClose={() => {
             setIsCustomModalOpen(false);
             setEditingCustomRule(null);
           }}
           onSave={handleSaveCustomRule}
+        />
+
+        {/* Styled Prompt / Confirm Dialog Modal */}
+        <ConfirmDialogModal
+          dialog={dialogRequest}
+          onClose={() => setDialogRequest(null)}
         />
 
         {/* Visual Art & Rune Picker Modal */}
@@ -1808,6 +1938,7 @@ export const App: React.FC = () => {
             href="https://t.me/AlvetorChat"
             target="_blank"
             rel="noopener noreferrer"
+            onClick={(e) => handleExternalLinkClick(e, 'https://t.me/AlvetorChat')}
             className="community-btn community-bug"
             title="Сообщить об ошибке или предложить идею в Telegram-чате"
           >
@@ -1819,6 +1950,7 @@ export const App: React.FC = () => {
             href="https://boosty.to/alvetor"
             target="_blank"
             rel="noopener noreferrer"
+            onClick={(e) => handleExternalLinkClick(e, 'https://boosty.to/alvetor')}
             className="community-btn community-boosty"
             title="Поддержать развитие Скрижали Мастера на Boosty"
           >

@@ -31,7 +31,7 @@ interface PrintSheetViewProps {
   userImagesById?: Record<string, string>;
   onChangeFormat: (fmt: PrintFormatId) => void;
   onTidyLayout: () => void;
-  onUpdateBlock: (instanceId: string, patch: Partial<PlacedBlock>) => void;
+  onResizeBlock: (instanceId: string, nextW: number, nextH: number) => void;
   onRemoveBlock: (instanceId: string) => void;
   onSealScreen: () => void;
   onAddArtQuick: () => void;
@@ -52,7 +52,7 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
   userImagesById,
   onChangeFormat,
   onTidyLayout,
-  onUpdateBlock,
+  onResizeBlock,
   onRemoveBlock,
   onSealScreen,
   onAddArtQuick,
@@ -132,7 +132,7 @@ export const PrintSheetView: React.FC<PrintSheetViewProps> = ({
     const nextH = Math.max(1, Math.min(template.rows - block.y, block.h + dh));
     if (nextW !== block.w || nextH !== block.h) {
       sound.playUiTick();
-      onUpdateBlock(block.instanceId, { w: nextW, h: nextH });
+      onResizeBlock(block.instanceId, nextW, nextH);
     }
   };
 

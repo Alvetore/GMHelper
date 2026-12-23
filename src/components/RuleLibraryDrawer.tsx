@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { BookOpen, Bug, Heart, ImagePlus, Pencil, Plus, Search, Sparkles, Star, X } from 'lucide-react';
 import { RULE_CATEGORY_LABELS } from '../data/themes';
 import { RuleBlock, RuleCategory, RuleSource } from '../types';
+import { handleExternalLinkClick } from '../utils/externalLink';
 
 interface OccupancySummary {
   usedCells: number;
@@ -304,6 +305,7 @@ export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
             href="https://t.me/AlvetorChat"
             target="_blank"
             rel="noopener noreferrer"
+            onClick={(e) => handleExternalLinkClick(e, 'https://t.me/AlvetorChat')}
             className="lib-foot-btn lib-foot-bug"
           >
             <Bug size={14} /> Ошибка / Чат
@@ -312,6 +314,7 @@ export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
             href="https://boosty.to/alvetor"
             target="_blank"
             rel="noopener noreferrer"
+            onClick={(e) => handleExternalLinkClick(e, 'https://boosty.to/alvetor')}
             className="lib-foot-btn lib-foot-boosty"
           >
             <Heart size={14} /> Поддержать

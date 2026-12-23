@@ -139,5 +139,3 @@ export const RULE_CATEGORY_LABELS: Record<RuleCategory, string> = {
   glossary: 'Глоссарий',
   'gm-tools': 'Инструменты ГМ',
 };
-
-export const MAX_TEMPLATES_PER_MODE = 5;

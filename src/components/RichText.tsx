@@ -32,11 +32,11 @@ const AUTO_REGEX = new RegExp(
   'giu',
 );
 
-type Segment =
+export type Segment =
   | { kind: 'text'; value: string }
   | { kind: 'term'; entryId: string; label: string };
 
-function tokenize(text: string, disableAutoMatch: boolean): Segment[] {
+export function tokenize(text: string, disableAutoMatch: boolean): Segment[] {
   // First parse explicit [[id|label]] links
   const explicitParts: Segment[] = [];
   const explicitRegex = /\[\[([a-z0-9-]+)\|([^\]]+)\]\]/gi;

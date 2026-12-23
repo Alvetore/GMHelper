@@ -4442,3 +4442,128 @@ textarea {
     width: min(268px, calc(100vw - 20px));
   }
 }
+
+/* ==========================================================================
+   UNDO BUTTON, CONFIRM/PROMPT DIALOG & ERROR BOUNDARY
+   ========================================================================== */
+.tpl-undo-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+.confirm-dialog-card {
+  width: min(440px, 94vw);
+}
+
+.confirm-dialog-body {
+  padding: 16px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.confirm-dialog-msg {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #d6dae4;
+}
+
+.confirm-dialog-input {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(12, 15, 22, 0.85);
+  color: #f3f4f6;
+  font-size: 14px;
+  outline: none;
+}
+
+.confirm-dialog-input:focus {
+  border-color: var(--accent, #d8a956);
+  box-shadow: 0 0 0 2px rgba(216, 169, 86, 0.22);
+}
+
+.confirm-danger-btn {
+  background: linear-gradient(135deg, #b91c1c, #991b1b) !important;
+  color: #fff !important;
+  border-color: rgba(248, 113, 113, 0.4) !important;
+}
+
+.error-boundary-screen {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: radial-gradient(circle at 50% 25%, #1d2230 0%, #0b0d12 80%);
+  color: #e5e7eb;
+  font-family: 'Inter', system-ui, sans-serif;
+}
+
+.error-boundary-card {
+  width: min(520px, 100%);
+  background: rgba(18, 22, 31, 0.96);
+  border: 1px solid rgba(216, 169, 86, 0.35);
+  border-radius: 16px;
+  padding: 26px 24px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.error-boundary-d20 {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: linear-gradient(145deg, #991b1b, #5c1010);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: #fee2e2;
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 24px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.error-boundary-card h2 {
+  margin: 0;
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 24px;
+  color: #f6e7cb;
+}
+
+.error-boundary-card p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #cbd5e1;
+}
+
+.error-boundary-code {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #fca5a5;
+  font-size: 12px;
+  overflow-x: auto;
+  white-space: pre-wrap;
+}
+
+.error-boundary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.error-danger-btn {
+  color: #fca5a5 !important;
+  border-color: rgba(248, 113, 113, 0.35) !important;
+}

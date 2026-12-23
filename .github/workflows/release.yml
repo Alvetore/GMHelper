@@ -23,6 +23,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Run tests
+        run: npm test
       - name: Build static bundle
         run: npm run build
       - name: Package portable web zip
@@ -101,8 +103,13 @@ jobs:
           npm run build
           npx cap sync android
       - name: Build & sign Android APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
-          TAG="${GITHUB_REF_NAME:-v2.0.0}"
+          TAG="${GITHUB_REF_NAME:-v2.2.0}"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
           chmod +x android/gradlew
           (cd android && ./gradlew assembleRelease --no-daemon)
@@ -110,23 +117,36 @@ jobs:
           UNSIGNED="android/app/build/outputs/apk/release/app-release-unsigned.apk"
           mkdir -p release-artifacts
 
-          keytool -genkeypair -v \
-            -keystore release.jks \
-            -storepass gmhelper2024 \
-            -keypass gmhelper2024 \
-            -alias gmhelper \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=GMHelper, O=Alvetore, L=Moscow, C=RU"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.jks
+            KS_PASS="$ANDROID_KEYSTORE_PASS"
+            KEY_PASS="$ANDROID_KEY_PASS"
+            KEY_ALIAS="${ANDROID_KEY_ALIAS:-gmhelper}"
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set; falling back to ephemeral debug keystore"
+            KS_PASS="gmhelper2024"
+            KEY_PASS="gmhelper2024"
+            KEY_ALIAS="gmhelper"
+            keytool -genkeypair -noprompt \
+              -keystore release.jks \
+              -storepass "$KS_PASS" \
+              -keypass "$KEY_PASS" \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=GMHelper, O=Alvetore, L=Moscow, C=RU"
+          fi
 
           BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
           "$BUILD_TOOLS/zipalign" -p -f 4 "$UNSIGNED" aligned.apk
           "$BUILD_TOOLS/apksigner" sign \
             --ks release.jks \
-            --ks-pass pass:gmhelper2024 \
-            --key-pass pass:gmhelper2024 \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:$KS_PASS" \
+            --key-pass "pass:$KEY_PASS" \
             --out "release-artifacts/GMHelper-${TAG}-android.apk" \
             aligned.apk
 
+          rm -f release.jks aligned.apk release-artifacts/*.idsig
           ls -lh release-artifacts/
       - name: Upload Android artifact
         uses: actions/upload-artifact@v4
