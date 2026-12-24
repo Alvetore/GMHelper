@@ -7,6 +7,7 @@ import {
   GripVertical,
   Maximize2,
   Minimize2,
+  Pencil,
   RotateCw,
   Trash2,
   MoveHorizontal,
@@ -31,6 +32,7 @@ interface ScreenCardProps {
   onMoveOrder?: (instanceId: string, direction: -1 | 1) => void;
   onUpdate: (instanceId: string, patch: Partial<PlacedBlock>) => void;
   onResizeBlock: (instanceId: string, nextW: number, nextH: number) => void;
+  onEditRule?: (rule: RuleBlock) => void;
   onRemove: (instanceId: string) => void;
   onStartDrag: (instanceId: string, e: React.PointerEvent) => void;
   onStartResize: (instanceId: string, dir: ResizeDirection, e: React.PointerEvent) => void;
@@ -62,6 +64,7 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
   onMoveOrder,
   onUpdate,
   onResizeBlock,
+  onEditRule,
   onRemove,
   onStartDrag,
   onStartResize,
@@ -272,6 +275,19 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
                   </button>
                 </>
               )}
+              {isEditMode && rule.isCustom && onEditRule && (
+                <button
+                  type="button"
+                  className="tablet-icon-btn"
+                  onClick={() => {
+                    sound.playUiTick();
+                    onEditRule(rule);
+                  }}
+                  title="Редактировать этот блок"
+                >
+                  <Pencil size={12} />
+                </button>
+              )}
               <button
                 type="button"
                 className="tablet-icon-btn"
@@ -315,6 +331,11 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
                   rule={rule}
                   blockWidth={block.w}
                   userImagesById={userImagesById}
+                  npcCurrentHp={block.npcCurrentHp}
+                  onNpcHpChange={(nextHp) => {
+                    sound.playUiTick();
+                    onUpdate(block.instanceId, { npcCurrentHp: nextHp });
+                  }}
                 />
               </div>
 

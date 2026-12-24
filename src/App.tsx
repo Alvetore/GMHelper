@@ -76,9 +76,11 @@ import { RuleLibraryDrawer } from './components/RuleLibraryDrawer';
 import { ScreenCard } from './components/ScreenCard';
 import { RuneArt } from './components/RuneArt';
 import { CustomBlockModal } from './components/CustomBlockModal';
+import { NpcBlockModal } from './components/NpcBlockModal';
 import { ArtPickerModal } from './components/ArtPickerModal';
 import { PrintSheetView } from './components/PrintSheetView';
 import { ConfirmDialogModal, DialogRequest } from './components/ConfirmDialogModal';
+import { isNpcRule } from './data/npcPresets';
 
 interface PointerOp {
   kind: 'drag' | 'resize';
@@ -128,6 +130,8 @@ export const App: React.FC = () => {
   const [isEditMode, setIsEditMode] = useState<boolean>(true);
   const [isCustomModalOpen, setIsCustomModalOpen] = useState<boolean>(false);
   const [editingCustomRule, setEditingCustomRule] = useState<RuleBlock | null>(null);
+  const [isNpcModalOpen, setIsNpcModalOpen] = useState<boolean>(false);
+  const [editingNpcRule, setEditingNpcRule] = useState<RuleBlock | null>(null);
   const [pickingFillerId, setPickingFillerId] = useState<string | null>(null);
   const [themeMenuOpen, setThemeMenuOpen] = useState<boolean>(false);
   const [tplMenuOpen, setTplMenuOpen] = useState<boolean>(false);
@@ -1051,7 +1055,18 @@ export const App: React.FC = () => {
       handleAddRule(rule);
     }
     setEditingCustomRule(null);
+    setEditingNpcRule(null);
   };
+
+  const handleOpenEditRule = useCallback((rule: RuleBlock) => {
+    if (isNpcRule(rule)) {
+      setEditingNpcRule(rule);
+      setIsNpcModalOpen(true);
+    } else {
+      setEditingCustomRule(rule);
+      setIsCustomModalOpen(true);
+    }
+  }, []);
 
   const handleRestore4RefSheets = () => {
     setDialogRequest({
@@ -1581,11 +1596,12 @@ export const App: React.FC = () => {
                 setEditingCustomRule(null);
                 setIsCustomModalOpen(true);
               }}
-              onUploadImageBlock={handleUploadImageBlock}
-              onEditCustomRule={(r) => {
-                setEditingCustomRule(r);
-                setIsCustomModalOpen(true);
+              onOpenNpcModal={() => {
+                setEditingNpcRule(null);
+                setIsNpcModalOpen(true);
               }}
+              onUploadImageBlock={handleUploadImageBlock}
+              onEditCustomRule={handleOpenEditRule}
               onDeleteCustomRule={handleDeleteCustomRule}
             />
           </div>
@@ -1631,6 +1647,7 @@ export const App: React.FC = () => {
                           onMoveOrder={handleMoveMobileBlockOrder}
                           onUpdate={handleUpdateBlock}
                           onResizeBlock={handleResizeBlock}
+                          onEditRule={handleOpenEditRule}
                           onRemove={handleRemoveBlock}
                           onStartDrag={(id, e) => startPointerOp('drag', id, e)}
                           onStartResize={(id, dir, e) => startPointerOp('resize', id, e, dir)}
@@ -1772,6 +1789,7 @@ export const App: React.FC = () => {
                         isEditMode={isEditMode}
                         onUpdate={handleUpdateBlock}
                         onResizeBlock={handleResizeBlock}
+                        onEditRule={handleOpenEditRule}
                         onRemove={handleRemoveBlock}
                         onStartDrag={(id, e) => startPointerOp('drag', id, e)}
                         onStartResize={(id, dir, e) => startPointerOp('resize', id, e, dir)}
@@ -1835,6 +1853,17 @@ export const App: React.FC = () => {
           onClose={() => {
             setIsCustomModalOpen(false);
             setEditingCustomRule(null);
+          }}
+          onSave={handleSaveCustomRule}
+        />
+
+        {/* Quick NPC Statblock Modal */}
+        <NpcBlockModal
+          isOpen={isNpcModalOpen}
+          editingRule={editingNpcRule}
+          onClose={() => {
+            setIsNpcModalOpen(false);
+            setEditingNpcRule(null);
           }}
           onSave={handleSaveCustomRule}
         />

@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { BookOpen, Bug, Heart, ImagePlus, Pencil, Plus, Search, Sparkles, Star, X } from 'lucide-react';
+import { BookOpen, Bug, Heart, ImagePlus, Pencil, Plus, Search, Sparkles, Star, UserPlus, X } from 'lucide-react';
 import { RULE_CATEGORY_LABELS } from '../data/themes';
 import { RuleBlock, RuleCategory, RuleSource } from '../types';
 import { handleExternalLinkClick } from '../utils/externalLink';
@@ -21,6 +21,7 @@ interface RuleLibraryDrawerProps {
   onAddRule: (rule: RuleBlock) => void;
   onDragStartRule: (rule: RuleBlock, e: React.DragEvent) => void;
   onOpenCustomModal: () => void;
+  onOpenNpcModal: () => void;
   onUploadImageBlock: (file: File) => void;
   onEditCustomRule: (rule: RuleBlock) => void;
   onDeleteCustomRule: (ruleId: string) => void;
@@ -37,6 +38,7 @@ export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
   onAddRule,
   onDragStartRule,
   onOpenCustomModal,
+  onOpenNpcModal,
   onUploadImageBlock,
   onEditCustomRule,
   onDeleteCustomRule,
@@ -190,6 +192,15 @@ export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
         </div>
 
         <div className="library-create-bar">
+          <button
+            type="button"
+            className="btn-create-npc"
+            onClick={onOpenNpcModal}
+            title="Быстро создать карточку NPC со статблоком, трекером хитов и готовыми архетипами"
+          >
+            <UserPlus size={15} />
+            <span>Быстрый блок NPC</span>
+          </button>
           <button
             type="button"
             className="btn-create-custom"

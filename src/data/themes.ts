@@ -137,5 +137,6 @@ export const RULE_CATEGORY_LABELS: Record<RuleCategory, string> = {
   magic: 'Магия',
   money: 'Деньги',
   glossary: 'Глоссарий',
+  npc: 'NPC',
   'gm-tools': 'Инструменты ГМ',
 };

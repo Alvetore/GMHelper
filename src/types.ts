@@ -26,6 +26,7 @@ export type RuleCategory =
   | 'saves'
   | 'glossary'
   | 'money'
+  | 'npc'
   | 'gm-tools';
 
 export type GlossaryCategory =
@@ -95,12 +96,42 @@ export interface ImageContentSection {
   fit?: 'contain' | 'cover';
 }
 
+export interface NpcAbilityScores {
+  str: number;
+  dex: number;
+  con: number;
+  int: number;
+  wis: number;
+  cha: number;
+}
+
+export interface NpcContentSection {
+  type: 'npc';
+  role?: string;
+  cr?: string;
+  ac: string;
+  hp: number;
+  hpFormula?: string;
+  speed: string;
+  initiative?: string;
+  abilities: NpcAbilityScores;
+  skills?: string;
+  senses?: string;
+  languages?: string;
+  resistances?: string;
+  traits?: string;
+  actions?: string;
+  reactions?: string;
+  appearance?: string;
+}
+
 export type RuleContentSection =
   | TableContentSection
   | EntriesContentSection
   | TextContentSection
   | GridListContentSection
-  | ImageContentSection;
+  | ImageContentSection
+  | NpcContentSection;
 
 export interface UserImageRecord {
   id: string;
@@ -142,6 +173,7 @@ export interface PlacedBlock {
   collapsed?: boolean;
   scrollExpanded?: number;
   flipped?: boolean;
+  npcCurrentHp?: number;
 }
 
 export type ArtAspectKey =

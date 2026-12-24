@@ -1,5 +1,7 @@
 import React from 'react';
+import { Heart, RotateCcw, Shield, Footprints, Zap } from 'lucide-react';
 import { RuleBlock } from '../types';
+import { formatAbilityMod } from '../data/npcPresets';
 import { RichText } from './RichText';
 
 interface RuleContentViewProps {
@@ -7,6 +9,8 @@ interface RuleContentViewProps {
   isPrint?: boolean;
   blockWidth?: number;
   userImagesById?: Record<string, string>;
+  npcCurrentHp?: number;
+  onNpcHpChange?: (nextHp: number) => void;
 }
 
 /**
@@ -153,7 +157,7 @@ const RichMarkdownBlock: React.FC<{ markdown: string; isPrint: boolean }> = ({
 };
 
 export const RuleContentView: React.FC<RuleContentViewProps> = React.memo(
-  ({ rule, isPrint = false, blockWidth = 2, userImagesById }) => {
+  ({ rule, isPrint = false, blockWidth = 2, userImagesById, npcCurrentHp, onNpcHpChange }) => {
     const isThreeCol = blockWidth >= 5;
     const isImageOnly =
       rule.sections.length === 1 && rule.sections[0]?.type === 'image';
@@ -307,6 +311,201 @@ export const RuleContentView: React.FC<RuleContentViewProps> = React.memo(
                   </div>
                 )}
                 {section.caption && <div className="rc-image-caption">{section.caption}</div>}
+              </div>
+            );
+          }
+
+          if (section.type === 'npc') {
+            const maxHp = Math.max(1, section.hp || 1);
+            const curHp = typeof npcCurrentHp === 'number' ? npcCurrentHp : maxHp;
+            const isBloodied = curHp > 0 && curHp <= Math.floor(maxHp / 2);
+            const isDown = curHp <= 0;
+            const initText =
+              section.initiative?.trim() || formatAbilityMod(section.abilities.dex);
+
+            const abilityList: Array<{ label: string; score: number }> = [
+              { label: 'СИЛ', score: section.abilities.str },
+              { label: 'ЛОВ', score: section.abilities.dex },
+              { label: 'ТЕЛ', score: section.abilities.con },
+              { label: 'ИНТ', score: section.abilities.int },
+              { label: 'МДР', score: section.abilities.wis },
+              { label: 'ХАР', score: section.abilities.cha },
+            ];
+
+            const adjustHp = (delta: number) => {
+              if (!onNpcHpChange) return;
+              const next = Math.max(0, Math.min(maxHp * 2, curHp + delta));
+              onNpcHpChange(next);
+            };
+
+            return (
+              <div
+                key={sIdx}
+                className={`rc-npc-card ${isBloodied ? 'is-bloodied' : ''} ${isDown ? 'is-down' : ''}`}
+              >
+                {/* Role / Size / Type + CR */}
+                <div className="npc-meta-banner">
+                  <span className="npc-role-text">
+                    {section.role || 'Средний гуманоид'}
+                  </span>
+                  {section.cr && <span className="npc-cr-badge">ПО {section.cr}</span>}
+                </div>
+
+                {/* Vitals strip: AC, HP (interactive on digital!), Speed, Initiative */}
+                <div className="npc-vitals-grid">
+                  <div className="npc-vital-box" title="Класс Доспеха">
+                    <span className="npc-vital-lbl">
+                      <Shield size={11} /> КД
+                    </span>
+                    <strong className="npc-vital-val">{section.ac || '10'}</strong>
+                  </div>
+
+                  <div
+                    className={`npc-vital-box npc-hp-box ${isBloodied ? 'bloodied' : ''} ${isDown ? 'down' : ''}`}
+                    title="Хиты"
+                  >
+                    <span className="npc-vital-lbl">
+                      <Heart size={11} /> Хиты
+                    </span>
+                    {!isPrint && onNpcHpChange ? (
+                      <div className="npc-hp-tracker">
+                        <button
+                          type="button"
+                          className="npc-hp-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            adjustHp(-5);
+                          }}
+                          title="−5 хитов"
+                        >
+                          −5
+                        </button>
+                        <button
+                          type="button"
+                          className="npc-hp-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            adjustHp(-1);
+                          }}
+                          title="−1 хит"
+                        >
+                          −1
+                        </button>
+                        <strong className="npc-hp-num">
+                          {curHp}/{maxHp}
+                        </strong>
+                        <button
+                          type="button"
+                          className="npc-hp-btn plus"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            adjustHp(1);
+                          }}
+                          title="+1 хит"
+                        >
+                          +1
+                        </button>
+                        {curHp !== maxHp && (
+                          <button
+                            type="button"
+                            className="npc-hp-btn reset"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onNpcHpChange(maxHp);
+                            }}
+                            title="Восстановить полные хиты"
+                          >
+                            <RotateCcw size={10} />
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <strong className="npc-vital-val">
+                        {maxHp}
+                        {section.hpFormula ? ` (${section.hpFormula})` : ''}
+                      </strong>
+                    )}
+                  </div>
+
+                  <div className="npc-vital-box" title="Скорость">
+                    <span className="npc-vital-lbl">
+                      <Footprints size={11} /> Скор.
+                    </span>
+                    <strong className="npc-vital-val">{section.speed || '30 фт.'}</strong>
+                  </div>
+
+                  <div className="npc-vital-box" title="Инициатива">
+                    <span className="npc-vital-lbl">
+                      <Zap size={11} /> Иниц.
+                    </span>
+                    <strong className="npc-vital-val">{initText}</strong>
+                  </div>
+                </div>
+
+                {/* 6 Ability Scores */}
+                <div className="npc-abilities-grid">
+                  {abilityList.map((ab) => (
+                    <div key={ab.label} className="npc-ab-cell">
+                      <span className="npc-ab-lbl">{ab.label}</span>
+                      <strong className="npc-ab-mod">{formatAbilityMod(ab.score)}</strong>
+                      <span className="npc-ab-score">{ab.score}</span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Secondary properties */}
+                {(section.skills || section.senses || section.languages || section.resistances) && (
+                  <div className="npc-props-list">
+                    {section.skills && (
+                      <div>
+                        <strong>Навыки:</strong> {renderInlineFormatted(section.skills, isPrint)}
+                      </div>
+                    )}
+                    {section.resistances && (
+                      <div>
+                        <strong>Сопр./Иммун.:</strong>{' '}
+                        {renderInlineFormatted(section.resistances, isPrint)}
+                      </div>
+                    )}
+                    {section.senses && (
+                      <div>
+                        <strong>Чувства:</strong> {renderInlineFormatted(section.senses, isPrint)}
+                      </div>
+                    )}
+                    {section.languages && (
+                      <div>
+                        <strong>Языки:</strong> {section.languages}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {section.appearance && (
+                  <div className="npc-appearance-cue">
+                    <strong>Отыгрыш:</strong> {renderInlineFormatted(section.appearance, isPrint)}
+                  </div>
+                )}
+
+                {section.traits && (
+                  <div className="npc-section-block">
+                    <div className="rc-subheading npc-subhead">Особенности</div>
+                    <RichMarkdownBlock markdown={section.traits} isPrint={isPrint} />
+                  </div>
+                )}
+
+                {section.actions && (
+                  <div className="npc-section-block">
+                    <div className="rc-subheading npc-subhead">Действия</div>
+                    <RichMarkdownBlock markdown={section.actions} isPrint={isPrint} />
+                  </div>
+                )}
+
+                {section.reactions && (
+                  <div className="npc-section-block">
+                    <div className="rc-subheading npc-subhead">Бонусные / Реакции</div>
+                    <RichMarkdownBlock markdown={section.reactions} isPrint={isPrint} />
+                  </div>
+                )}
               </div>
             );
           }

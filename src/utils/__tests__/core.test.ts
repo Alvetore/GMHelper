@@ -9,6 +9,7 @@ import {
 } from '../emptyCellFiller';
 import { buildTemplateBundlePayload, migrateTemplateArtPaths } from '../storage';
 import { tokenize } from '../../components/RichText';
+import { formatAbilityMod, generateRandomNpcDraft, isNpcRule, NPC_PRESETS } from '../../data/npcPresets';
 import { PlacedBlock, RuleBlock, ScreenTemplate, UserImageRecord } from '../../types';
 
 describe('emptyCellFiller grid math', () => {
@@ -232,5 +233,35 @@ describe('RichText Cyrillic glossary tokenizer', () => {
     const terms = segs.filter((s) => s.kind === 'term');
     expect(terms).toHaveLength(1);
     expect(terms[0]).toMatchObject({ kind: 'term', entryId: 'prone', label: 'лежащий ничком' });
+  });
+});
+
+describe('NPC presets and statblock helpers', () => {
+  it('calculates D&D 5e ability modifiers accurately', () => {
+    expect(formatAbilityMod(10)).toBe('+0');
+    expect(formatAbilityMod(11)).toBe('+0');
+    expect(formatAbilityMod(16)).toBe('+3');
+    expect(formatAbilityMod(9)).toBe('−1');
+    expect(formatAbilityMod(8)).toBe('−1');
+    expect(formatAbilityMod(1)).toBe('−5');
+  });
+
+  it('generates valid random NPC drafts and detects NPC rules', () => {
+    expect(NPC_PRESETS.length).toBeGreaterThanOrEqual(8);
+    const draft = generateRandomNpcDraft();
+    expect(draft.title.length).toBeGreaterThan(3);
+    expect(draft.npc.type).toBe('npc');
+    expect(draft.npc.hp).toBeGreaterThan(0);
+
+    const npcRule: RuleBlock = {
+      id: 'npc-test',
+      title: draft.title,
+      source: 'Свой блок',
+      categories: ['npc', 'gm-tools'],
+      isCustom: true,
+      defaultSize: draft.defaultSize,
+      sections: [draft.npc],
+    };
+    expect(isNpcRule(npcRule)).toBe(true);
   });
 });
