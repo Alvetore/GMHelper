@@ -1,4 +1,6 @@
 import React from 'react';
+import { downloadBackup } from '../utils/backup';
+import { resetStorage } from '../utils/storage';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -25,33 +27,22 @@ export class ErrorBoundary extends React.Component<
     console.error('[GMHelper ErrorBoundary]', error, info.componentStack);
   }
 
-  private handleBackupDownload = () => {
+  private handleBackupDownload = async () => {
     try {
-      const backup = {
-        exportedAt: new Date().toISOString(),
-        templates: JSON.parse(localStorage.getItem('gmhelper_templates_v1') || '[]'),
-        customRules: JSON.parse(localStorage.getItem('gmhelper_custom_rules_v1') || '[]'),
-      };
-      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `gmhelper-backup-${Date.now()}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-    } catch {
-      // ignore
+      await downloadBackup();
+    } catch (error) {
+      this.setState({ errorMessage: error instanceof Error ? error.message : 'Не удалось сохранить копию.' });
     }
   };
 
   private handleResetStorage = () => {
+    if (!window.confirm('Удалить все шаблоны и пользовательские блоки? Сначала скачайте резервную копию.')) return;
     try {
-      localStorage.removeItem('gmhelper_templates_v1');
-      localStorage.removeItem('gmhelper_custom_rules_v1');
+      resetStorage();
+      window.location.reload();
     } catch {
-      // ignore
+      this.setState({ errorMessage: 'Не удалось сбросить данные.' });
     }
-    window.location.reload();
   };
 
   render() {

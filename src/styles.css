@@ -768,8 +768,8 @@ textarea {
   overflow: auto;
   padding: 12px 14px;
   display: flex;
-  justify-content: center;
-  align-items: center;
+  justify-content: flex-start;
+  align-items: flex-start;
   position: relative;
 }
 
@@ -2034,7 +2034,7 @@ textarea {
   overflow: auto;
   padding: 18px;
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: flex-start;
 }
 
@@ -2050,7 +2050,7 @@ textarea {
   color: #1c1512;
   border-radius: 4px;
   box-shadow: 0 22px 58px rgba(0, 0, 0, 0.65);
-  padding: 14px;
+  padding: 6mm;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2128,6 +2128,8 @@ textarea {
 }
 
 .print-block-head {
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2158,12 +2160,18 @@ textarea {
 
 .print-block-tools {
   display: flex;
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  z-index: 1;
+  background: var(--print-bg);
   gap: 2px;
   opacity: 0;
   transition: opacity 0.14s ease;
 }
 
-.print-block:hover .print-block-tools {
+.print-block:hover .print-block-tools,
+.print-block:focus-within .print-block-tools {
   opacity: 1;
 }
 
@@ -2193,8 +2201,29 @@ textarea {
   line-height: 1.24;
 }
 
+@media screen {
+  .print-block.print-overflow {
+    outline: 2px solid #c12d24;
+    outline-offset: -2px;
+  }
+}
+
+.rule-content-print {
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.rule-content-print .rc-entries {
+  gap: 4px 8px;
+}
+
+.rule-content-print .rc-grid-list-group ul {
+  font-size: 10px;
+}
+
 .rule-content-print .rc-table {
   font-size: 9.8px;
+  line-height: 1.16;
 }
 
 .rule-content-print .rc-table th {
@@ -2203,7 +2232,29 @@ textarea {
 }
 
 .rule-content-print .rc-table td {
-  padding: 1.8px 4px;
+  padding: 1px 3px;
+}
+
+.paper-a5 .print-block {
+  padding: 2px 3px;
+}
+
+.paper-a5 .print-block-title {
+  font-size: 12px;
+  line-height: 1.1;
+}
+
+.paper-a5 .rc-table {
+  line-height: 1.08;
+}
+
+.paper-a5 .rc-table td {
+  padding: 0.35px 2px;
+}
+
+.paper-a5 .rule-content-print .rf-dice {
+  border: none;
+  padding: 0 1px;
 }
 
 .rule-content-print .rc-table tbody tr:nth-child(even) {
@@ -2240,6 +2291,30 @@ textarea {
 /* ==========================================================================
    MODAL (CUSTOM BLOCK & TABLE BUILDER)
    ========================================================================== */
+.storage-warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  background: #48260f;
+  color: #ffedc5;
+  font-size: 13px;
+}
+
+.storage-warning button {
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+
+.modal-overlay:has(.confirm-dialog-card) {
+  z-index: 210;
+}
+
 .modal-overlay {
   position: fixed;
   inset: 0;
@@ -2595,18 +2670,15 @@ textarea {
     position: static !important;
     zoom: 1 !important;
     transform: none !important;
-    width: 100% !important;
-    height: 100vh !important;
     max-width: none !important;
     box-shadow: none !important;
     border-radius: 0 !important;
-    padding: 0 !important;
     margin: 0 !important;
   }
 
-  .print-block {
+  .print-block:not(.custom-design) {
     border-color: transparent !important;
-    background: transparent !important;
+    background: var(--print-bg, white) !important;
   }
 
   .empty-filler-tile {
@@ -4330,13 +4402,25 @@ textarea {
   }
 
   .print-action-group {
-    flex: 1;
-    justify-content: flex-end;
+    flex-basis: 100%;
+    justify-content: space-between;
+    gap: 4px;
   }
 
-  .print-action-group .fmt-btn,
+  .print-action-group .fmt-btn:not(.paper-option),
+  .print-action-group .paper-option span,
   .print-action-group .btn-seal-magic {
     display: none;
+  }
+
+  .print-action-group .paper-option,
+  .print-action-group .btn-print-export {
+    flex: 1 1 auto;
+    min-height: 34px;
+    font-size: 11px;
+    padding: 4px;
+    justify-content: center;
+    gap: 4px;
   }
 
   .print-sheet-scroller {

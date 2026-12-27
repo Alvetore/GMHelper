@@ -1,3 +1,4 @@
+import { Favorite } from './Reader';
 import React, { useMemo, useRef, useState } from 'react';
 import { BookOpen, Bug, Heart, ImagePlus, Pencil, Plus, Search, Sparkles, Star, UserPlus, X } from 'lucide-react';
 import { RULE_CATEGORY_LABELS } from '../data/themes';
@@ -14,10 +15,17 @@ interface OccupancySummary {
 
 interface RuleLibraryDrawerProps {
   rules: RuleBlock[];
+  favorites: string[];
+  toggleFavorite: (id: string) => void;
+  readOnly: boolean;
+  systemName: string;
+  standard: boolean;
+  openSystems: () => void;
   placedRuleCounts: Map<string, number>;
   occupancy: OccupancySummary;
   isOpen: boolean;
   onClose: () => void;
+  onPreview: (rule: RuleBlock) => void;
   onAddRule: (rule: RuleBlock) => void;
   onDragStartRule: (rule: RuleBlock, e: React.DragEvent) => void;
   onOpenCustomModal: () => void;
@@ -27,15 +35,15 @@ interface RuleLibraryDrawerProps {
   onDeleteCustomRule: (ruleId: string) => void;
 }
 
-type QuickFilter = 'all' | 'popular' | RuleSource;
+type QuickFilter = 'all' | 'popular' | 'favorite' | RuleSource;
 
 export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
-  rules,
+  rules, favorites, toggleFavorite, readOnly, standard, systemName, openSystems,
   placedRuleCounts,
   occupancy,
   isOpen,
   onClose,
-  onAddRule,
+  onAddRule, onPreview,
   onDragStartRule,
   onOpenCustomModal,
   onOpenNpcModal,
@@ -53,10 +61,11 @@ export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return rules.filter((r) => {
+      if (quickFilter === 'favorite' && !favorites.includes(r.id)) return false;
       if (quickFilter === 'popular' && !r.popular) return false;
       if (
         quickFilter !== 'all' &&
-        quickFilter !== 'popular' &&
+        quickFilter !== 'favorite' && quickFilter !== 'popular' &&
         r.source !== quickFilter
       ) {
         return false;
@@ -75,7 +84,7 @@ export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
       if (inCats) return true;
       return JSON.stringify(r.sections).toLowerCase().includes(q);
     });
-  }, [rules, query, quickFilter, activeCategory]);
+  }, [rules, query, quickFilter, activeCategory, favorites]);
 
   const fillStateClass =
     occupancy.freeCells === 0
@@ -91,7 +100,7 @@ export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
         <div className="library-header">
           <div className="library-title-row">
             <BookOpen size={17} className="accent-icon" />
-            <h2>Библиотека правил 5e24</h2>
+            <h2 title={systemName}>Библиотека · {systemName}</h2>
             <button
               type="button"
               className="drawer-close-btn"
@@ -101,6 +110,8 @@ export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
               <X size={17} />
             </button>
           </div>
+
+          {!readOnly && <button className="studio-action" onClick={openSystems}><BookOpen size={14}/>Системы и комплекты</button>}
 
           {/* Clear page capacity & block count meter */}
           <div className={`library-capacity-box ${fillStateClass}`}>
@@ -132,7 +143,7 @@ export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Поиск: укрытие, погоня, клинок..."
+              placeholder={standard ? 'Поиск: укрытие, погоня, клинок…' : 'Поиск по библиотеке…'}
             />
             {query && (
               <button
@@ -150,12 +161,13 @@ export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
             {(
               [
                 ['all', 'Все'],
+                ['favorite', 'Избранное'],
                 ['popular', 'Популярные'],
                 ['PHB 2024', 'PHB'],
                 ['DMG 2024', 'DMG'],
                 ['Свой блок', 'Свои'],
               ] as Array<[QuickFilter, string]>
-            ).map(([val, label]) => (
+            ).filter(([val])=>standard || !['PHB 2024','DMG 2024','popular'].includes(val)).map(([val, label]) => (
               <button
                 key={val}
                 type="button"
@@ -176,7 +188,9 @@ export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
             >
               Все темы
             </button>
-            {(Object.keys(RULE_CATEGORY_LABELS) as RuleCategory[]).map((cat) => (
+            {(Object.keys(RULE_CATEGORY_LABELS) as RuleCategory[]).filter(cat =>
+              standard || activeCategory === cat || rules.some(rule => rule.categories.includes(cat))
+            ).map((cat) => (
               <button
                 key={cat}
                 type="button"
@@ -191,8 +205,8 @@ export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
           </div>
         </div>
 
-        <div className="library-create-bar">
-          <button
+        <div className="library-create-bar" style={readOnly ? {display:"none"} : undefined}>
+          {standard && <button
             type="button"
             className="btn-create-npc"
             onClick={onOpenNpcModal}
@@ -200,7 +214,7 @@ export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
           >
             <UserPlus size={15} />
             <span>Быстрый блок NPC</span>
-          </button>
+          </button>}
           <button
             type="button"
             className="btn-create-custom"
@@ -246,12 +260,12 @@ export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
                 <div
                   key={rule.id}
                   className={`library-item ${isOnBoard ? 'is-placed' : ''} ${isPageFull ? 'no-room' : ''}`}
-                  draggable={!isPageFull}
+                  draggable={!readOnly && !isPageFull}
                   onDragStart={(e) => onDragStartRule(rule, e)}
                 >
                   <div className="library-item-main">
                     <div className="library-item-top">
-                      <span className="library-item-title">{rule.title}</span>
+                      <button className="library-item-title preview-link" title="Предпросмотр правила" onClick={() => onPreview(rule)}>{rule.title}</button>
                       <span
                         className="library-item-size"
                         title={`Рекомендуемый размер: ${rule.defaultSize.w}×${rule.defaultSize.h} (${cellsNeeded} яч.)`}
@@ -271,7 +285,8 @@ export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
                     </div>
                   </div>
                   <div className="library-item-btns">
-                    {rule.isCustom && (
+                    <Favorite rule={rule} favorites={favorites} toggle={toggleFavorite}/>
+                    {rule.isCustom && !readOnly && (
                       <>
                         <button
                           type="button"
@@ -291,7 +306,7 @@ export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
                         </button>
                       </>
                     )}
-                    <button
+                    {!readOnly && <button
                       type="button"
                       className={`lib-add-btn ${isPageFull ? 'is-disabled' : ''}`}
                       onClick={() => onAddRule(rule)}
@@ -302,7 +317,7 @@ export const RuleLibraryDrawer: React.FC<RuleLibraryDrawerProps> = ({
                       }
                     >
                       <Plus size={15} />
-                    </button>
+                    </button>}
                   </div>
                 </div>
               );

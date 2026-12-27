@@ -7,7 +7,7 @@ import {
   GripVertical,
   Maximize2,
   Minimize2,
-  Pencil,
+  Pencil, MoreHorizontal, Lock,
   RotateCw,
   Trash2,
   MoveHorizontal,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { DigitalSurfaceStyle, PlacedBlock, ResizeDirection, RuleBlock } from '../types';
 import { RuleContentView } from './RuleContentView';
+import { designStyle } from './DesignStudio';
 import { sound } from '../utils/sound';
 
 interface ScreenCardProps {
@@ -32,6 +33,8 @@ interface ScreenCardProps {
   onMoveOrder?: (instanceId: string, direction: -1 | 1) => void;
   onUpdate: (instanceId: string, patch: Partial<PlacedBlock>) => void;
   onResizeBlock: (instanceId: string, nextW: number, nextH: number) => void;
+  onRead: (block: PlacedBlock) => void;
+  onActions: (id: string) => void;
   onEditRule?: (rule: RuleBlock) => void;
   onRemove: (instanceId: string) => void;
   onStartDrag: (instanceId: string, e: React.PointerEvent) => void;
@@ -64,7 +67,7 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
   onMoveOrder,
   onUpdate,
   onResizeBlock,
-  onEditRule,
+  onEditRule, onActions, onRead,
   onRemove,
   onStartDrag,
   onStartResize,
@@ -132,7 +135,7 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
     const ro = new ResizeObserver(check);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [block.w, block.h, isCollapsed, isExpanded, isFlipped, rule.id]);
+  }, [block.w, block.h, isCollapsed, isExpanded, isFlipped, rule.id, block.design]);
 
   // Ensure wheel scrolling inside an unrolled scroll doesn't bubble awkwardly
   useEffect(() => {
@@ -192,6 +195,9 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
   return (
     <div
       ref={cardSlotRef}
+      onDoubleClick={e => {
+        if (!(e.target as HTMLElement).closest('button,input,textarea,select,.glossary-kw')) onRead(block);
+      }}
       className={[
         'screen-card-slot',
         `surface-${surfaceStyle}`,
@@ -231,13 +237,13 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
           <div
             className="tablet-header"
             onPointerDown={(e) => {
-              if (isMobileStack) return;
+              if (isMobileStack || !isEditMode || block.locked) return;
               if ((e.target as HTMLElement).closest('button')) return;
               onStartDrag(block.instanceId, e);
             }}
           >
             <div className="tablet-title-group">
-              {!isMobileStack && (
+              {!isMobileStack && isEditMode && !block.locked && (
                 <span className="drag-grip" title="Перетащить скрижаль">
                   <GripVertical size={14} />
                 </span>
@@ -253,7 +259,12 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
             </div>
 
             <div className="tablet-actions">
-              {isMobileStack && isEditMode && onMoveOrder && (
+              {!isEditMode && <button className="tablet-icon-btn" title="Открыть для чтения" onClick={() => onRead(block)}><Maximize2 size={14}/></button>}
+              {isEditMode && <button className="tablet-icon-btn block-actions" title="Действия с блоком"
+                aria-label={'Действия с блоком ' + rule.title} onClick={() => onActions(block.instanceId)}>
+                {block.locked ? <Lock size={13}/> : <MoreHorizontal size={15}/>}
+              </button>}
+              {isMobileStack && isEditMode && !block.locked && onMoveOrder && (
                 <>
                   <button
                     type="button"
@@ -296,15 +307,16 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
               >
                 <RotateCw size={13} />
               </button>
-              <button
+              {isEditMode && <button
                 type="button"
                 className="tablet-icon-btn"
+                disabled={block.locked}
                 onClick={toggleCollapse}
                 title={isCollapsed ? 'Развернуть свиток' : 'Свернуть до заголовка'}
               >
                 {isCollapsed ? <Maximize2 size={13} /> : <Minimize2 size={13} />}
-              </button>
-              {isEditMode && (
+              </button>}
+              {isEditMode && !block.locked && (
                 <button
                   type="button"
                   className="tablet-icon-btn danger"
@@ -322,7 +334,7 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
 
           {/* Parchment Scroll Body */}
           {!isCollapsed && (
-            <div className={`scroll-sheet ${isExpanded ? 'scroll-sheet-unrolled' : ''}`}>
+            <div style={designStyle(block.design, userImagesById)} className={`scroll-sheet ${isExpanded ? 'scroll-sheet-unrolled' : ''}`}>
               <div
                 ref={scrollBodyRef}
                 className={`scroll-body ${isExpanded ? 'is-scrollable' : ''}`}
@@ -332,7 +344,7 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
                   blockWidth={block.w}
                   userImagesById={userImagesById}
                   npcCurrentHp={block.npcCurrentHp}
-                  onNpcHpChange={(nextHp) => {
+                  onNpcHpChange={!isEditMode ? undefined : (nextHp) => {
                     sound.playUiTick();
                     onUpdate(block.instanceId, { npcCurrentHp: nextHp });
                   }}
@@ -373,7 +385,7 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
           )}
 
           {/* Quick mobile/desktop size controls + 8-direction resize handles (grid mode only) */}
-          {isEditMode && !isCollapsed && !isMobileStack && (
+          {isEditMode && !block.locked && !isCollapsed && !isMobileStack && (
             <>
               <div className="touch-resize-bar">
                 <span className="size-pill" title="Размер в клетках">
@@ -451,7 +463,7 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
             </div>
           </div>
 
-          <div className="tablet-back-toolbar">
+          {isEditMode && <div className="tablet-back-toolbar">
             <label className="back-picker-label">
               <span>На обороте:</span>
               <select
@@ -474,9 +486,9 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
                   ))}
               </select>
             </label>
-          </div>
+          </div>}
 
-          <div className="tablet-back-body">
+          <div className="tablet-back-body" style={designStyle(block.design,userImagesById)}>
             {backRule ? (
               <RuleContentView rule={backRule} userImagesById={userImagesById} />
             ) : (
@@ -507,6 +519,7 @@ export const ScreenCard: React.FC<ScreenCardProps> = ({
                 <div className="gm-note-box">
                   <label className="gm-note-label">Личная заметка ГМ</label>
                   <textarea
+                    readOnly={!isEditMode}
                     className="gm-note-input"
                     rows={3}
                     placeholder="Например: домашнее правило, Сл для текущей локации или имена НИП..."

@@ -1,4 +1,39 @@
-import { ScreenTemplate } from '../types';
+import type { PlacedBlock, PrintFormatId, ScreenTemplate } from '../types';
+
+// Each row follows the block order of its A4 reference sheet below.
+type Box = [x: number, y: number, w: number, h: number];
+const printLayouts: Record<Exclude<PrintFormatId, 'a4-landscape'>, Box[][]> = {
+  'a4-portrait': [
+    [[0,0,4,4], [0,6,2,1], [2,4,2,3], [0,4,2,2]],
+    [[0,0,1,3], [1,0,3,2], [1,2,3,2], [0,4,2,1], [0,5,2,2], [0,3,1,1], [2,4,2,2], [2,6,2,1]],
+    [[0,0,2,2], [2,0,2,2], [0,2,2,1], [2,2,2,2], [0,3,2,2], [2,4,2,2], [0,5,2,1]],
+    [[0,0,4,7]],
+  ],
+  'a5-landscape': [
+    [[0,0,2,3], [2,2,2,1], [2,0,2,1], [2,1,2,1]],
+    [[0,0,1,2], [1,0,2,1], [3,0,1,2], [0,2,1,1], [1,2,1,1], [2,2,1,1], [1,1,2,1], [3,2,1,1]],
+    [[0,0,1,2], [1,0,1,2], [0,2,1,1], [1,2,2,1], [2,0,1,2], [3,0,1,2], [3,2,1,1]],
+    [[0,0,4,3]],
+  ],
+  'a5-portrait': [
+    [[0,0,3,2], [0,4,2,1], [0,2,2,2], [2,2,1,3]],
+    [[0,0,1,2], [1,0,2,2], [1,3,1,2], [0,2,2,1], [0,3,1,1], [2,2,1,1], [2,3,1,2], [0,4,1,1]],
+    [[0,0,1,2], [1,0,2,1], [1,1,2,1], [0,2,1,2], [1,2,2,1], [1,3,2,2], [0,4,1,1]],
+    [[0,0,3,5]],
+  ],
+};
+
+export function referenceLayout(blocks: PlacedBlock[], format: PrintFormatId) {
+  const refs = createReferencePrintTemplates(0);
+  const index = refs.findIndex(t => t.blocks.length === blocks.length &&
+    t.blocks.every(b => blocks.some(c => c.instanceId === b.instanceId && c.ruleId === b.ruleId)));
+  if (index < 0) return null;
+  return refs[index].blocks.map((b, i) => {
+    const [x, y, w, h] = format === 'a4-landscape'
+      ? [b.x, b.y, b.w, b.h] : printLayouts[format][index][i];
+    return { ...blocks.find(c => c.instanceId === b.instanceId)!, x, y, w, h };
+  });
+}
 
 export function createReferencePrintTemplates(now = Date.now()): ScreenTemplate[] {
   return [

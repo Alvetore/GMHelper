@@ -145,6 +145,7 @@ export interface UserImageRecord {
 export type ResizeDirection = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 
 export interface RuleBlock {
+  system?: string;
   id: string;
   title: string;
   enTitle?: string;
@@ -161,7 +162,37 @@ export interface RuleBlock {
   };
 }
 
+export interface Design {
+  font?: 'book' | 'serif' | 'sans' | 'mono';
+  scale?: number;
+  ink?: string;
+  paper?: string;
+  border?: string;
+  frame?: 'none' | 'solid' | 'double' | 'dashed';
+  opacity?: number;
+  src?: string;
+}
+
+export interface Decoration {
+  id: string;
+  kind: 'image' | 'title' | 'line' | 'caption';
+  src?: string;
+  text: string;
+  color: string;
+  x: number; y: number; w: number; h: number;
+  cropX: number; cropY: number; zoom: number;
+  opacity: number;
+  size: number;
+  behind?: boolean;
+}
+
+export interface SheetFace {
+  design?: Design;
+  decorations?: Decoration[];
+}
+
 export interface PlacedBlock {
+  design?: Design;
   instanceId: string;
   ruleId: string;
   backRuleId?: string;
@@ -170,6 +201,7 @@ export interface PlacedBlock {
   y: number;
   w: number;
   h: number;
+  locked?: boolean;
   collapsed?: boolean;
   scrollExpanded?: number;
   flipped?: boolean;
@@ -201,14 +233,21 @@ export interface EmptyCellFiller {
   displayMode?: 'auto' | 'sketch' | 'carved' | 'rune';
 }
 
-export interface ScreenTemplate {
+export interface ScreenTemplate extends SheetFace {
+  system?: string;
+  glossary?: GlossaryEntry[];
+  paper?: { width: number; height: number; margin: number; folds: number; mono: boolean };
+  playerFace?: SheetFace;
+  savedStyles?: { name: string; design: Design }[];
   id: string;
   name: string;
   mode: AppMode;
   cols: number;
   rows: number;
+  minRows?: number;
   printFormat: PrintFormatId;
   layoutsByFormat?: Partial<Record<PrintFormatId, PlacedBlock[]>>;
+  gridsByFormat?: Partial<Record<PrintFormatId, { cols: number; rows: number }>>;
   themeId: ColorThemeId;
   surfaceStyle: DigitalSurfaceStyle;
   blocks: PlacedBlock[];

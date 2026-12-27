@@ -1,7 +1,7 @@
 [package]
 name = "gm-helper"
-version = "2.3.0"
-description = "Скрижаль Мастера — Конструктор ширмы GM для D&D 5e 2024"
+version = "3.0.0"
+description = "Скрижаль Мастера — конструктор электронных и печатных ширм для настольных ролевых игр"
 authors = ["Alvetore"]
 edition = "2021"
 

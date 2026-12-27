@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
-import { GLOSSARY_BY_ID, GLOSSARY_CATEGORY_META, GLOSSARY_ENTRIES } from '../data/glossary';
+import { standardGlossary } from '../utils/glossaryIndex';
+import { GLOSSARY_CATEGORY_META } from '../data/glossary';
 import { useGlossaryTooltip } from './GlossaryTooltip';
 
 interface RichTextProps {
@@ -8,35 +9,11 @@ interface RichTextProps {
   isPrint?: boolean;
 }
 
-// Build a single sorted alias lookup table (longest aliases first so multi-word phrases win)
-const ALIAS_MAP = new Map<string, string>();
-const SORTED_ALIASES: string[] = [];
-
-for (const entry of GLOSSARY_ENTRIES) {
-  for (const alias of entry.aliases) {
-    const low = alias.toLowerCase();
-    if (!ALIAS_MAP.has(low)) {
-      ALIAS_MAP.set(low, entry.id);
-      SORTED_ALIASES.push(low);
-    }
-  }
-}
-SORTED_ALIASES.sort((a, b) => b.length - a.length);
-
-function escapeRegex(s: string) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-const AUTO_REGEX = new RegExp(
-  `(?<![\\p{L}\\p{N}_])(${SORTED_ALIASES.map(escapeRegex).join('|')})(?![\\p{L}\\p{N}_])`,
-  'giu',
-);
-
 export type Segment =
   | { kind: 'text'; value: string }
   | { kind: 'term'; entryId: string; label: string };
 
-export function tokenize(text: string, disableAutoMatch: boolean): Segment[] {
+export function tokenize(text: string, disableAutoMatch: boolean, index = standardGlossary): Segment[] {
   // First parse explicit [[id|label]] links
   const explicitParts: Segment[] = [];
   const explicitRegex = /\[\[([a-z0-9-]+)\|([^\]]+)\]\]/gi;
@@ -48,7 +25,7 @@ export function tokenize(text: string, disableAutoMatch: boolean): Segment[] {
       explicitParts.push({ kind: 'text', value: text.slice(lastIndex, match.index) });
     }
     const [, entryId, label] = match;
-    if (GLOSSARY_BY_ID[entryId]) {
+    if (index.byId.has(entryId)) {
       explicitParts.push({ kind: 'term', entryId, label });
     } else {
       explicitParts.push({ kind: 'text', value: label });
@@ -59,7 +36,7 @@ export function tokenize(text: string, disableAutoMatch: boolean): Segment[] {
     explicitParts.push({ kind: 'text', value: text.slice(lastIndex) });
   }
 
-  if (disableAutoMatch) return explicitParts;
+  if (disableAutoMatch || !index.pattern) return explicitParts;
 
   // Then run auto-keyword detection on remaining plain text chunks
   const result: Segment[] = [];
@@ -69,14 +46,14 @@ export function tokenize(text: string, disableAutoMatch: boolean): Segment[] {
       continue;
     }
     let idx = 0;
-    AUTO_REGEX.lastIndex = 0;
+    index.pattern.lastIndex = 0;
     let m: RegExpExecArray | null;
-    while ((m = AUTO_REGEX.exec(part.value)) !== null) {
+    while ((m = index.pattern.exec(part.value)) !== null) {
       if (m.index > idx) {
         result.push({ kind: 'text', value: part.value.slice(idx, m.index) });
       }
       const matched = m[0];
-      const entryId = ALIAS_MAP.get(matched.toLowerCase());
+      const entryId = index.aliases.get(matched.toLowerCase());
       if (entryId) {
         result.push({ kind: 'term', entryId, label: matched });
       } else {
@@ -94,10 +71,10 @@ export function tokenize(text: string, disableAutoMatch: boolean): Segment[] {
 
 export const RichText: React.FC<RichTextProps> = React.memo(
   ({ text, disableAutoMatch = false, isPrint = false }) => {
-    const { openTooltip, scheduleClose } = useGlossaryTooltip();
+    const { openTooltip, scheduleClose, index } = useGlossaryTooltip();
     const segments = useMemo(
-      () => tokenize(text, disableAutoMatch || isPrint),
-      [text, disableAutoMatch, isPrint],
+      () => tokenize(text, disableAutoMatch || isPrint, index),
+      [text, disableAutoMatch, isPrint, index],
     );
 
     if (isPrint) {
@@ -111,7 +88,7 @@ export const RichText: React.FC<RichTextProps> = React.memo(
           if (seg.kind === 'text') {
             return <React.Fragment key={i}>{seg.value}</React.Fragment>;
           }
-          const entry = GLOSSARY_BY_ID[seg.entryId];
+          const entry = index.byId.get(seg.entryId);
           const meta = entry ? GLOSSARY_CATEGORY_META[entry.category] : null;
           return (
             <span

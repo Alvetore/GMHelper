@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { GLOSSARY_BY_ID, GLOSSARY_CATEGORY_META } from '../data/glossary';
+import { standardGlossary, glossaryIndex } from '../utils/glossaryIndex';
+import { GLOSSARY_CATEGORY_META } from '../data/glossary';
 import { GlossaryEntry } from '../types';
 import { RichText } from './RichText';
 
@@ -12,6 +13,7 @@ interface TooltipState {
 }
 
 interface GlossaryContextValue {
+  index: typeof standardGlossary;
   openTooltip: (entryId: string, anchorRect: DOMRect, pinned?: boolean) => void;
   scheduleClose: () => void;
   cancelClose: () => void;
@@ -19,6 +21,7 @@ interface GlossaryContextValue {
 }
 
 const GlossaryContext = createContext<GlossaryContextValue>({
+  index: standardGlossary,
   openTooltip: () => {},
   scheduleClose: () => {},
   cancelClose: () => {},
@@ -29,7 +32,11 @@ export function useGlossaryTooltip() {
   return useContext(GlossaryContext);
 }
 
-export const GlossaryProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export function GlossaryProvider({children,entries,standard}: {
+  children:React.ReactNode; entries?:GlossaryEntry[]; standard:boolean;
+}) {
+  const index = React.useMemo(() => standard && !entries?.length ? standardGlossary :
+    glossaryIndex([...(entries ?? []), ...standard ? standardGlossary.entries : []]), [entries,standard]);
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -55,7 +62,7 @@ export const GlossaryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const openTooltip = useCallback(
     (entryId: string, anchorRect: DOMRect, pinned = false) => {
-      const entry = GLOSSARY_BY_ID[entryId];
+      const entry = index.byId.get(entryId);
       if (!entry) return;
       cancelClose();
 
@@ -73,7 +80,7 @@ export const GlossaryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       setTooltip({ entry, x, y, pinned: isMobile ? true : pinned });
     },
-    [cancelClose],
+    [cancelClose, index],
   );
 
   // Close pinned tooltip when clicking outside or pressing Escape
@@ -99,7 +106,7 @@ export const GlossaryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const meta = tooltip ? GLOSSARY_CATEGORY_META[tooltip.entry.category] : null;
 
   return (
-    <GlossaryContext.Provider value={{ openTooltip, scheduleClose, cancelClose, closeTooltip }}>
+    <GlossaryContext.Provider value={{ index, openTooltip, scheduleClose, cancelClose, closeTooltip }}>
       {children}
       {tooltip && meta && (
         <div
@@ -119,7 +126,7 @@ export const GlossaryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               <span className="glossary-badge">{meta.label}</span>
               <h4 className="glossary-title">
                 {tooltip.entry.term}{' '}
-                <span className="glossary-en">[{tooltip.entry.enTerm}]</span>
+                {tooltip.entry.enTerm && <span className="glossary-en">[{tooltip.entry.enTerm}]</span>}
               </h4>
             </div>
             <button

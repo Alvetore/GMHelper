@@ -169,7 +169,7 @@ export const RuneArt: React.FC<RuneArtProps> = ({
               src={resolvedSketchSrc}
               alt={filler.label}
               className={`filler-sketch-img ${isUserUpload ? 'filler-user-photo' : ''}`}
-              loading="lazy"
+              loading={mode === 'print' ? 'eager' : 'lazy'}
               draggable={false}
             />
           )}

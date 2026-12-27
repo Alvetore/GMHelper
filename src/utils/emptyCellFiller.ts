@@ -317,11 +317,13 @@ export function resizeRectWithPushDown(
   instanceId: string,
   targetRect: { x: number; y: number; w: number; h: number },
   minRows = 4,
+  expandCollapsed = false,
 ): { blocks: PlacedBlock[]; rows: number; blocked: boolean } {
   const idx = blocks.findIndex((b) => b.instanceId === instanceId);
   if (idx === -1) return { blocks, rows: minRows, blocked: false };
 
   const current = blocks[idx];
+  if (current.locked) return { blocks, rows: minRows, blocked: true };
   const origH = current.collapsed ? 1 : current.h;
   const origBottom = current.y + origH;
 
@@ -348,6 +350,7 @@ export function resizeRectWithPushDown(
           y: targetRect.y,
           w: targetRect.w,
           h: targetRect.h,
+          collapsed: expandCollapsed ? false : b.collapsed,
           scrollExpanded: 0,
         }
       : { ...b },
@@ -355,9 +358,7 @@ export function resizeRectWithPushDown(
 
   // Cascade push-down BFS for anything intersecting the newly extended bottom area
   const queue: string[] = [instanceId];
-  let safety = 0;
-  while (queue.length > 0 && safety < 200) {
-    safety++;
+  while (queue.length > 0) {
     const activeId = queue.shift()!;
     const active = nextBlocks.find((b) => b.instanceId === activeId);
     if (!active) continue;
@@ -370,6 +371,7 @@ export function resizeRectWithPushDown(
       const overlapX = active.x < other.x + other.w && active.x + active.w > other.x;
       const overlapY = active.y < other.y + otherH && activeBottom > other.y;
       if (overlapX && overlapY) {
+        if (other.locked || activeBottom + otherH > 512) return { blocks, rows: minRows, blocked: true };
         other.y = activeBottom;
         other.scrollExpanded = 0;
         queue.push(other.instanceId);
@@ -381,6 +383,9 @@ export function resizeRectWithPushDown(
     (max, b) => Math.max(max, b.y + (b.collapsed ? 1 : b.h)),
     minRows,
   );
+  if (maxBottom > 512 || hasOverlappingBlocks(nextBlocks)) {
+    return { blocks, rows: minRows, blocked: true };
+  }
   return { blocks: nextBlocks, rows: Math.max(minRows, maxBottom), blocked: false };
 }
 

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookOpen,
+  BookOpen, Search, Fullscreen, Minimize,
   Box,
   Bug,
   Download,
@@ -19,7 +19,7 @@ import {
   Printer,
   Sparkles,
   Trash2,
-  Undo2,
+  Undo2, Redo2, Copy, ArrowLeft, ArrowRight,
   Upload,
   Volume2,
   VolumeX,
@@ -47,29 +47,30 @@ import {
   createFirstAvailableArtFiller,
   findBestFitSpot,
   hasCollisionWithOthers,
-  hasOverlappingBlocks,
-  reflowBlocksWithoutOverlap,
   resizeBlockWithPushDown,
   resizeRectWithPushDown,
 } from './utils/emptyCellFiller';
 import {
-  deleteUserImageRecord,
+  deleteUserImages,
   importUserImageFile,
   loadAllUserImages,
-  saveUserImageRecord,
+  addUserImages,
 } from './utils/userImages';
 import { createReferencePrintTemplates } from './data/presets';
+import { Panel, BlockActions, GridForm } from './components/EditorPanel';
+import { Systems } from './components/Systems';
+import { systemLabel } from './data/collections';
+import { DesignStudio, Decorations, designStyle } from './components/DesignStudio';
+import { Favorite, Reader, SheetSearch, readPreferences, preferenceKey } from './components/Reader';
+import { copySheet, transferBlock, reorderSheets, dropBlocks, printLayout, validGridSize, withBlocks } from './utils/layout';
 import { sound } from './utils/sound';
 import {
   exportTemplateBundle,
-  loadCustomRules,
   loadSoundEnabled,
-  loadTemplates,
-  migrateTemplateArtPaths,
-  saveCustomRules,
   saveSoundEnabled,
-  saveTemplates,
 } from './utils/storage';
+import { downloadBackup, prepareImport } from './utils/backup';
+import { useWorkspace } from './utils/useWorkspace';
 import { handleExternalLinkClick } from './utils/externalLink';
 import { GlossaryProvider } from './components/GlossaryTooltip';
 import { RuleLibraryDrawer } from './components/RuleLibraryDrawer';
@@ -83,6 +84,7 @@ import { ConfirmDialogModal, DialogRequest } from './components/ConfirmDialogMod
 import { isNpcRule } from './data/npcPresets';
 
 interface PointerOp {
+  template: ScreenTemplate;
   kind: 'drag' | 'resize';
   resizeDir?: ResizeDirection;
   instanceId: string;
@@ -97,23 +99,30 @@ interface PointerOp {
 }
 
 export const App: React.FC = () => {
-  const [templates, setTemplates] = useState<ScreenTemplate[]>(() => loadTemplates());
-  const templatesRef = useRef<ScreenTemplate[]>(templates);
-  templatesRef.current = templates;
-  const [undoStack, setUndoStack] = useState<ScreenTemplate[][]>([]);
-  const pushUndoSnapshot = useCallback((snapshot: ScreenTemplate[]) => {
-    setUndoStack((stack) => [...stack.slice(-24), snapshot]);
-  }, []);
-  const [customRules, setCustomRules] = useState<RuleBlock[]>(() => loadCustomRules());
+  const {
+    workspace, latest, change, undo, redo, canUndo, canRedo, damaged, saveError, resumeSaving, checkImageDeletion, forgetImage,
+  } = useWorkspace();
+  const { templates, customRules } = workspace;
+  const [busy, setBusy] = useState(false);
   const [userImages, setUserImages] = useState<UserImageRecord[]>([]);
-  const [mode, setMode] = useState<AppMode>('digital');
+  const [last] = useState(readPreferences);
+  const [mode, setMode] = useState<AppMode>(last.print ? 'print' : 'digital');
+  const [favorites, setFavorites] = useState<string[]>(last.favorites);
+  const toggleFavorite = (id: string) => setFavorites(list => list.includes(id) ? list.filter(i => i !== id) : [...list, id]);
+  const [focus, setFocus] = useState(false);
   const [activeTemplateIdByMode, setActiveTemplateIdByMode] = useState<Record<AppMode, string>>(
     () => {
       const dig = templates.find((t) => t.mode === 'digital')?.id ?? templates[0]?.id ?? '';
       const prt = templates.find((t) => t.mode === 'print')?.id ?? templates[0]?.id ?? '';
-      return { digital: dig, print: prt };
+      const selected = templates.find(t => t.id === last.id);
+      return { digital: dig, print: prt, ...(selected ? { [selected.mode]: selected.id } : {}) };
     },
   );
+  const [panel, setPanel] = useState<'block' | 'grid' | 'preview' | 'search' | 'read' | 'sheetDesign' | 'blockDesign' | 'playerDesign' | 'systems' | null>(null);
+  const [blockId, setBlockId] = useState('');
+  const [previewRule, setPreviewRule] = useState<RuleBlock | null>(null);
+  const closePanel = () => setPanel(null);
+  const openActions = (id: string) => { setBlockId(id); setPanel('block'); };
   const [dialogRequest, setDialogRequest] = useState<DialogRequest | null>(null);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
     const enabled = loadSoundEnabled();
@@ -128,6 +137,7 @@ export const App: React.FC = () => {
   );
   const [mobileLayout, setMobileLayout] = useState<'stack' | 'grid'>('stack');
   const [isEditMode, setIsEditMode] = useState<boolean>(true);
+  const readOnly = mode === 'digital' && !isEditMode;
   const [isCustomModalOpen, setIsCustomModalOpen] = useState<boolean>(false);
   const [editingCustomRule, setEditingCustomRule] = useState<RuleBlock | null>(null);
   const [isNpcModalOpen, setIsNpcModalOpen] = useState<boolean>(false);
@@ -145,14 +155,21 @@ export const App: React.FC = () => {
   const [digitalZoomMode, setDigitalZoomMode] = useState<'fit' | 'manual'>('fit');
   const [digitalManualZoom, setDigitalManualZoom] = useState<number>(1);
   const pointerOpRef = useRef<PointerOp | null>(null);
-  const [dragGhost, setDragGhost] = useState<{
+  const [dragGhost, setGhost] = useState<{
     instanceId: string;
     x: number;
     y: number;
     w: number;
     h: number;
+    swap?: boolean;
+    drop?: PlacedBlock[];
     invalid?: boolean;
   } | null>(null);
+  const ghostRef = useRef<typeof dragGhost>(null);
+  const setDragGhost = (ghost: typeof dragGhost) => {
+    ghostRef.current = ghost;
+    setGhost(ghost);
+  };
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -162,18 +179,13 @@ export const App: React.FC = () => {
     }, 3200);
   }, []);
 
-  // Persist changes (warn user cleanly if localStorage quota is exceeded)
-  useEffect(() => {
-    if (!saveTemplates(templates)) {
-      showToast('Не хватило места в хранилище браузера — экспортируйте ширму в JSON!');
+  const handleBackup = async () => {
+    try {
+      await downloadBackup(latest.current);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Не удалось скачать резервную копию.');
     }
-  }, [templates, showToast]);
-
-  useEffect(() => {
-    if (!saveCustomRules(customRules)) {
-      showToast('Не удалось сохранить пользовательские блоки: память браузера переполнена.');
-    }
-  }, [customRules, showToast]);
+  };
 
   useEffect(() => {
     sound.enabled = soundEnabled;
@@ -181,8 +193,14 @@ export const App: React.FC = () => {
   }, [soundEnabled]);
 
   useEffect(() => {
-    loadAllUserImages().then(setUserImages).catch(() => {});
-  }, []);
+    let active = true;
+    loadAllUserImages().then(images => {
+      if (active) setUserImages(prev => prev.length ? prev : images);
+    }).catch(() => {
+      if (active) showToast('Не удалось загрузить локальные картинки.');
+    });
+    return () => { active = false; };
+  }, [showToast]);
 
   useEffect(() => {
     const onResize = () => setIsMobileViewport(window.innerWidth <= 768);
@@ -211,6 +229,53 @@ export const App: React.FC = () => {
     return modeTemplates.find((t) => t.id === targetId) ?? modeTemplates[0];
   }, [modeTemplates, activeTemplateIdByMode, mode]);
 
+  const openReader = (block: PlacedBlock) => {
+    setBlockId(block.instanceId);
+    setPreviewRule(rulesById[block.ruleId]);
+    setPanel('read');
+  };
+  const selectSheet = (sheet: ScreenTemplate) => {
+    setMode(sheet.mode);
+    setActiveTemplateIdByMode(prev => ({ ...prev, [sheet.mode]: sheet.id }));
+    setTplMenuOpen(false);
+  };
+  const fullscreen = () => {
+    if (focus) {
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+      setFocus(false);
+      return;
+    }
+    setPanel(null);
+    setMode('digital');
+    setIsEditMode(false);
+    setIsLibraryOpen(false);
+    setFocus(true);
+    document.documentElement.requestFullscreen?.().catch(() => showToast('Панели скрыты. Браузер ограничил полноэкранный режим.'));
+  };
+  useEffect(() => {
+    const exit = () => { if (!document.fullscreenElement) setFocus(false); };
+    document.addEventListener('fullscreenchange', exit);
+    return () => document.removeEventListener('fullscreenchange', exit);
+  }, []);
+  useEffect(() => {
+    try { localStorage.setItem(preferenceKey, JSON.stringify({ mode, id: activeTemplate.id, favorites })); }
+    catch { showToast('Не удалось запомнить активную ширму и избранное.'); }
+  }, [mode, activeTemplate.id, favorites, showToast]);
+  useEffect(() => {
+    if (mode === 'print' && focus) fullscreen();
+  }, [mode, focus]);
+  const library = useMemo(() => allRules.filter(r => r.system === activeTemplate.system), [allRules, activeTemplate.system]);
+  const backOptions = useMemo(() => {
+    const referenced = new Set(activeTemplate.blocks.map(b=>b.backRuleId));
+    return allRules.filter(r=>r.system === activeTemplate.system || referenced.has(r.id));
+  }, [activeTemplate, allRules]);
+  const openSystems = () => { setTplMenuOpen(false); setPanel('systems'); };
+  const selectedBlock = activeTemplate.blocks.find(b => b.instanceId === blockId);
+  const activeTab = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    activeTab.current?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+  }, [activeTemplate.id, modeTemplates.length]);
+
   const useMobileStack = mode === 'digital' && isMobileViewport && mobileLayout === 'stack';
 
   // Natural pixel canvas for the Digital GM Screen
@@ -222,7 +287,7 @@ export const App: React.FC = () => {
   });
 
   useLayoutEffect(() => {
-    if (mode !== 'digital') return;
+    if (mode !== 'digital' || useMobileStack) return;
     const el = digitalScrollerRef.current;
     if (!el) return;
 
@@ -233,7 +298,7 @@ export const App: React.FC = () => {
       const scaleW = availW / digitalBoardNaturalW;
       const scaleH = availH / digitalBoardNaturalH;
       // Never upscale past 100% via zoom in auto-fit — instead let the grid expand natively at crisp 100%!
-      const nextFit = Math.max(0.35, Math.min(scaleW, scaleH, 1));
+      const nextFit = Math.min(scaleW, scaleH, 1);
       setDigitalFitZoom(nextFit);
     };
 
@@ -241,7 +306,7 @@ export const App: React.FC = () => {
     const ro = new ResizeObserver(recalc);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [mode, digitalBoardNaturalW, digitalBoardNaturalH, isLibraryOpen]);
+  }, [mode, useMobileStack, digitalBoardNaturalW, digitalBoardNaturalH, isLibraryOpen]);
 
   const effectiveDigitalZoom =
     digitalZoomMode === 'fit' ? digitalFitZoom : digitalManualZoom;
@@ -259,7 +324,7 @@ export const App: React.FC = () => {
   const adjustDigitalZoom = useCallback(
     (delta: number) => {
       const base = digitalZoomMode === 'fit' ? digitalFitZoom : digitalManualZoom;
-      const next = Math.max(0.35, Math.min(1.6, Math.round((base + delta) * 20) / 20));
+      const next = Math.max(Math.min(0.35, digitalFitZoom), Math.min(1.6, Math.round((base + delta) * 20) / 20));
       setDigitalZoomMode('manual');
       setDigitalManualZoom(next);
     },
@@ -278,35 +343,42 @@ export const App: React.FC = () => {
   const theme = COLOR_THEMES[activeTemplate?.themeId ?? 'obsidian-gold'];
 
   const updateActiveTemplate = useCallback(
-    (updater: (tpl: ScreenTemplate) => ScreenTemplate, recordUndo = true) => {
-      if (!activeTemplate) return;
-      if (recordUndo) {
-        pushUndoSnapshot(templatesRef.current);
-      }
-      setTemplates((prev) =>
-        prev.map((t) =>
-          t.id === activeTemplate.id
-            ? { ...updater(t), updatedAt: Date.now() }
-            : t,
-        ),
-      );
+    (updater: (tpl: ScreenTemplate) => ScreenTemplate, options?: { viewOnly?: boolean; noteKey?: string }) => {
+      if (!activeTemplate || (readOnly && !options?.viewOnly)) return;
+      return change(prev => {
+        const current = prev.templates.find(t => t.id === activeTemplate.id);
+        if (!current) return prev;
+        const next = updater(current);
+        if (!validGridSize(next)) {
+          showToast('Превышен размер сетки. Допустимо до 512 строк и столбцов, всего до 8192 ячеек.');
+          return prev;
+        }
+        return {
+          ...prev,
+          templates: prev.templates.map(t => t === current ? { ...next, updatedAt: Date.now() } : t),
+        };
+      }, options);
     },
-    [activeTemplate, pushUndoSnapshot],
+    [activeTemplate, change, readOnly, showToast],
   );
 
+  const handleRedo = useCallback(() => {
+    if (!canRedo || busy) return;
+    redo();
+    showToast('Изменение повторено');
+  }, [canRedo, busy, redo, showToast]);
+
   const handleUndo = useCallback(() => {
-    if (undoStack.length === 0) return;
-    const previous = undoStack[undoStack.length - 1];
-    setUndoStack((stack) => stack.slice(0, -1));
-    setTemplates(previous);
+    if (!canUndo || busy) return;
+    undo();
     sound.playUiTick();
     showToast('Последнее изменение отменено');
-  }, [undoStack, showToast]);
+  }, [canUndo, busy, undo, showToast]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== 'z') return;
-      if (isCustomModalOpen || Boolean(pickingFillerId) || Boolean(dialogRequest)) return;
+      if (panel || pointerOpRef.current || document.querySelector('[role="dialog"]')) return;
+      if (isCustomModalOpen || isNpcModalOpen || Boolean(pickingFillerId) || Boolean(dialogRequest)) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -317,13 +389,29 @@ export const App: React.FC = () => {
       ) {
         return;
       }
-      if (undoStack.length === 0) return;
+      if (focus && e.key === 'Escape') { fullscreen(); return; }
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+        const sheet = modeTemplates[Number(e.key) - 1];
+        if (sheet) selectSheet(sheet);
+        return;
+      }
+      if (!(e.ctrlKey || e.metaKey)) return;
+      if (e.code === 'KeyK' || e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPanel('search');
+        return;
+      }
+      if (readOnly) return;
+      const z = e.code === 'KeyZ' || e.key.toLowerCase() === 'z';
+      const repeat = e.code === 'KeyY' || e.key.toLowerCase() === 'y' || (z && e.shiftKey);
+      if ((!z && !repeat) || (repeat ? !canRedo : !canUndo)) return;
       e.preventDefault();
-      handleUndo();
+      if (repeat) handleRedo();
+      else handleUndo();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [dialogRequest, handleUndo, isCustomModalOpen, pickingFillerId, undoStack.length]);
+  }, [focus, modeTemplates, readOnly, panel, canRedo, handleRedo, dialogRequest, handleUndo, isCustomModalOpen, isNpcModalOpen, pickingFillerId, canUndo]);
 
   const handleMoveMobileBlockOrder = useCallback(
     (instanceId: string, direction: -1 | 1) => {
@@ -332,6 +420,7 @@ export const App: React.FC = () => {
         const idx = tpl.blocks.findIndex((b) => b.instanceId === instanceId);
         const targetIdx = idx + direction;
         if (idx === -1 || targetIdx < 0 || targetIdx >= tpl.blocks.length) return tpl;
+        if (tpl.blocks[idx].locked || tpl.blocks[targetIdx].locked) return tpl;
         const copy = [...tpl.blocks];
         [copy[idx], copy[targetIdx]] = [copy[targetIdx], copy[idx]];
         return { ...tpl, blocks: copy };
@@ -363,32 +452,38 @@ export const App: React.FC = () => {
 
   // Add a rule block onto the current screen (NEVER silently overwrites occupied cells!)
   const handleAddRule = useCallback(
-    (rule: RuleBlock, dropCoords?: { x: number; y: number }) => {
-      if (!activeTemplate) return;
-      const prefW = Math.min(rule.defaultSize.w, activeTemplate.cols);
-      const prefH = Math.min(rule.defaultSize.h, activeTemplate.rows);
+    (rule: RuleBlock, dropCoords?: { x: number; y: number }, createRule = false) => {
+      const target = latest.current.templates.find(t => t.id === activeTemplate?.id);
+      if (!target) return;
+      const prefW = Math.min(rule.defaultSize.w, target.cols);
+      const prefH = Math.min(rule.defaultSize.h, target.rows);
 
       let placedRect: { x: number; y: number; w: number; h: number; shrunk?: boolean } | null = null;
 
       if (dropCoords) {
-        const cx = Math.max(0, Math.min(activeTemplate.cols - prefW, dropCoords.x));
-        const cy = Math.max(0, Math.min(activeTemplate.rows - prefH, dropCoords.y));
-        if (!hasCollisionWithOthers(activeTemplate.blocks, { x: cx, y: cy, w: prefW, h: prefH })) {
+        const cx = Math.max(0, Math.min(target.cols - prefW, dropCoords.x));
+        const cy = Math.max(0, Math.min(target.rows - prefH, dropCoords.y));
+        if (!hasCollisionWithOthers(target.blocks, { x: cx, y: cy, w: prefW, h: prefH })) {
           placedRect = { x: cx, y: cy, w: prefW, h: prefH };
         }
       }
 
       if (!placedRect) {
         placedRect = findBestFitSpot(
-          activeTemplate.cols,
-          activeTemplate.rows,
-          activeTemplate.blocks,
+          target.cols,
+          target.rows,
+          target.blocks,
           prefW,
           prefH,
         );
       }
 
       if (!placedRect) {
+        if (createRule) {
+          change(prev => ({ ...prev, customRules: [rule, ...prev.customRules] }));
+          showToast('Блок сохранён в библиотеке. На ширме нет места.');
+          return;
+        }
         sound.playUiTick();
         showToast(
           `Страница заполнена (${occupancy.usedCells}/${occupancy.totalCells} яч.). Уменьшите/уберите блок или создайте новый лист!`,
@@ -406,11 +501,11 @@ export const App: React.FC = () => {
       };
 
       sound.playStoneDrop();
-      updateActiveTemplate((tpl) => ({
-        ...tpl,
-        blocks: [...tpl.blocks, newBlock],
-        fillers: [],
-        sealed: false,
+      change(prev => ({
+        customRules: createRule ? [rule, ...prev.customRules] : prev.customRules,
+        templates: prev.templates.map(t => t.id === target.id
+          ? { ...withBlocks(t, [...t.blocks, newBlock]), updatedAt: Date.now() }
+          : t),
       }));
       showToast(
         placedRect.shrunk
@@ -418,11 +513,22 @@ export const App: React.FC = () => {
           : `Добавлено: «${rule.title}» (${placedRect.w}×${placedRect.h})`,
       );
     },
-    [activeTemplate, occupancy.totalCells, occupancy.usedCells, updateActiveTemplate, showToast],
+    [activeTemplate, occupancy.totalCells, occupancy.usedCells, change, latest, showToast],
   );
 
   const handleUpdateBlock = useCallback(
     (instanceId: string, patch: Partial<PlacedBlock>) => {
+      if (patch.collapsed === false && activeTemplate?.mode === 'digital') {
+        const block = activeTemplate.blocks.find(b => b.instanceId === instanceId);
+        if (!block) return;
+        const result = resizeRectWithPushDown(activeTemplate.blocks, instanceId, block, activeTemplate.minRows ?? 4, true);
+        if (result.blocked) {
+          showToast('Недостаточно места для разворачивания карточки.');
+          return;
+        }
+        updateActiveTemplate(tpl => withBlocks(tpl, result.blocks, result.rows));
+        return;
+      }
       const geometryChanged =
         patch.x !== undefined ||
         patch.y !== undefined ||
@@ -431,35 +537,24 @@ export const App: React.FC = () => {
         patch.collapsed !== undefined;
 
       updateActiveTemplate(
-        (tpl) => ({
-          ...tpl,
-          blocks: tpl.blocks.map((b) =>
-            b.instanceId === instanceId ? { ...b, ...patch } : b,
-          ),
-          ...(geometryChanged ? { fillers: [], sealed: false } : {}),
-        }),
-        geometryChanged,
+        tpl => {
+          const blocks = tpl.blocks.map(b => b.instanceId === instanceId ? { ...b, ...patch } : b);
+          return geometryChanged ? withBlocks(tpl, blocks) : { ...tpl, blocks };
+        },
+        {
+          viewOnly: Object.keys(patch).every(key => key === 'flipped' || key === 'scrollExpanded'),
+          noteKey: patch.backNote === undefined ? undefined : activeTemplate?.id + '/' + instanceId,
+        },
       );
     },
-    [updateActiveTemplate],
+    [activeTemplate, updateActiveTemplate, showToast],
   );
 
   const handleRemoveBlock = useCallback(
     (instanceId: string) => {
       updateActiveTemplate((tpl) => {
         const remaining = tpl.blocks.filter((b) => b.instanceId !== instanceId);
-        const minRows = tpl.mode === 'print' ? PRINT_FORMATS[tpl.printFormat].rows : 4;
-        const maxBottom = remaining.reduce(
-          (m, b) => Math.max(m, b.y + (b.collapsed ? 1 : b.h)),
-          minRows,
-        );
-        return {
-          ...tpl,
-          blocks: remaining,
-          rows: tpl.mode === 'digital' ? Math.max(4, maxBottom) : tpl.rows,
-          fillers: [],
-          sealed: false,
-        };
+        return withBlocks(tpl, remaining);
       });
     },
     [updateActiveTemplate],
@@ -472,19 +567,13 @@ export const App: React.FC = () => {
     ) => {
       if (!activeTemplate) return;
       if (activeTemplate.mode === 'digital') {
-        const res = resizeRectWithPushDown(activeTemplate.blocks, instanceId, targetRect, 4);
+        const res = resizeRectWithPushDown(activeTemplate.blocks, instanceId, targetRect, activeTemplate.minRows ?? 4);
         if (res.blocked) {
           sound.playUiTick();
           showToast('В этом направлении уже находится другой блок');
           return;
         }
-        updateActiveTemplate((tpl) => ({
-          ...tpl,
-          blocks: res.blocks,
-          rows: res.rows,
-          fillers: [],
-          sealed: false,
-        }));
+        updateActiveTemplate(tpl => withBlocks(tpl, res.blocks, res.rows));
       } else {
         const conflict = hasCollisionWithOthers(activeTemplate.blocks, targetRect, instanceId);
         if (conflict) {
@@ -514,20 +603,14 @@ export const App: React.FC = () => {
           instanceId,
           nextW,
           nextH,
-          4,
+          activeTemplate.minRows ?? 4,
         );
         if (res.blockedHorizontally) {
           sound.playUiTick();
           showToast('Справа уже находится другой блок — освободите место по ширине');
           return;
         }
-        updateActiveTemplate((tpl) => ({
-          ...tpl,
-          blocks: res.blocks,
-          rows: res.rows,
-          fillers: [],
-          sealed: false,
-        }));
+        updateActiveTemplate(tpl => withBlocks(tpl, res.blocks, res.rows));
       } else {
         const block = activeTemplate.blocks.find((b) => b.instanceId === instanceId);
         if (!block) return;
@@ -554,21 +637,37 @@ export const App: React.FC = () => {
     [showToast],
   );
 
-  const handleDeleteUserImage = useCallback(
-    (imageId: string) => {
-      deleteUserImageRecord(imageId).catch(() => {});
-      setUserImages((prev) => prev.filter((img) => img.id !== imageId));
-      // Clean fillers referencing the deleted image
-      setTemplates((prev) =>
-        prev.map((t) => ({
-          ...t,
-          fillers: t.fillers.filter((f) => f.sketchSrc !== `uimg:${imageId}`),
-        })),
-      );
-      showToast('Картинка удалена из локального хранилища');
-    },
-    [showToast],
-  );
+  const handleDeleteUserImage = (imageId: string) => {
+    const reportError = (error: unknown) => showToast(error instanceof Error && error.name === 'Error'
+      ? error.message : 'Не удалось удалить картинку. Проверьте доступ к хранилищу.');
+    try {
+      checkImageDeletion(imageId);
+    } catch (error) {
+      reportError(error);
+      return;
+    }
+    setDialogRequest({
+      kind: 'confirm',
+      title: 'Удалить изображение?',
+      message: 'Файл исчезнет из галереи. Отменить удаление и вернуть связанные с ним старые правки будет нельзя.',
+      danger: true,
+      confirmLabel: 'Удалить',
+      onConfirm: async () => {
+        setBusy(true);
+        try {
+          checkImageDeletion(imageId);
+          await deleteUserImages([imageId]);
+          forgetImage(imageId);
+          setUserImages(prev => prev.filter(img => img.id !== imageId));
+          showToast('Картинка удалена из локального хранилища');
+        } catch (error) {
+          reportError(error);
+        } finally {
+          setBusy(false);
+        }
+      },
+    });
+  };
 
   // Upload a map/image directly as a movable, resizable RuleBlock (full-sheet if sheet is blank!)
   const handleUploadImageBlock = useCallback(
@@ -581,6 +680,7 @@ export const App: React.FC = () => {
       const defaultH = isBlankSheet ? activeTemplate.rows : Math.min(2, activeTemplate.rows);
 
       const newRule: RuleBlock = {
+        system: activeTemplate.system,
         id: `imgblock-${record.id}`,
         title: record.name,
         source: 'Свой блок',
@@ -602,8 +702,7 @@ export const App: React.FC = () => {
         },
       };
 
-      setCustomRules((prev) => [newRule, ...prev]);
-      handleAddRule(newRule);
+      handleAddRule(newRule, undefined, true);
     },
     [activeTemplate, handleAddRule, handleUploadUserImage],
   );
@@ -730,7 +829,7 @@ export const App: React.FC = () => {
     ) => {
       if (!activeTemplate || !gridRef.current) return;
       const block = activeTemplate.blocks.find((b) => b.instanceId === instanceId);
-      if (!block) return;
+      if (!block || block.locked || (activeTemplate.mode === 'digital' && !isEditMode)) return;
 
       e.preventDefault();
       const rect = gridRef.current.getBoundingClientRect();
@@ -740,7 +839,7 @@ export const App: React.FC = () => {
       if (kind === 'drag') sound.playStonePick();
 
       pointerOpRef.current = {
-        kind,
+        template: activeTemplate, kind,
         resizeDir,
         instanceId,
         startX: e.clientX,
@@ -748,7 +847,7 @@ export const App: React.FC = () => {
         origX: block.x,
         origY: block.y,
         origW: block.w,
-        origH: block.h,
+        origH: block.collapsed ? 1 : block.h,
         cellW,
         cellH,
       };
@@ -757,10 +856,10 @@ export const App: React.FC = () => {
         x: block.x,
         y: block.y,
         w: block.w,
-        h: block.h,
+        h: block.collapsed ? 1 : block.h,
       });
     },
-    [activeTemplate],
+    [activeTemplate, isEditMode],
   );
 
   useEffect(() => {
@@ -774,18 +873,11 @@ export const App: React.FC = () => {
       if (op.kind === 'drag') {
         const nx = Math.max(0, Math.min(activeTemplate.cols - op.origW, op.origX + dx));
         const ny = Math.max(0, Math.min(activeTemplate.rows - op.origH, op.origY + dy));
-        const invalid = hasCollisionWithOthers(
-          activeTemplate.blocks,
-          { x: nx, y: ny, w: op.origW, h: op.origH },
-          op.instanceId,
-        );
+        const drop = dropBlocks(activeTemplate.blocks, op.instanceId, nx, ny);
         setDragGhost({
-          instanceId: op.instanceId,
-          x: nx,
-          y: ny,
-          w: op.origW,
-          h: op.origH,
-          invalid,
+          instanceId: op.instanceId, x: drop?.swap?.x ?? nx, y: drop?.swap?.y ?? ny,
+          w: drop?.swap?.w ?? op.origW, h: drop?.swap ? (drop.swap.collapsed ? 1 : drop.swap.h) : op.origH,
+          invalid: !drop, swap: !!drop?.swap, drop: drop?.blocks,
         });
       } else {
         const dir = op.resizeDir ?? 'se';
@@ -819,7 +911,7 @@ export const App: React.FC = () => {
             activeTemplate.blocks,
             op.instanceId,
             { x: nx, y: ny, w: nw, h: nh },
-            4,
+            activeTemplate.minRows ?? 4,
           );
           invalid = preview.blocked;
         } else {
@@ -845,49 +937,49 @@ export const App: React.FC = () => {
       if (!op) return;
       pointerOpRef.current = null;
 
-      setDragGhost((current) => {
-        if (current) {
-          if (current.invalid) {
-            sound.playUiTick();
-            showToast('Эта область уже занята другим блоком');
-            return null;
-          }
-          const changed =
-            current.x !== op.origX ||
-            current.y !== op.origY ||
-            current.w !== op.origW ||
-            current.h !== op.origH;
-          if (changed) {
-            sound.playStoneDrop();
-            if (op.kind === 'resize') {
-              handleResizeRect(current.instanceId, {
-                x: current.x,
-                y: current.y,
-                w: current.w,
-                h: current.h,
-              });
-            } else {
-              handleUpdateBlock(current.instanceId, {
-                x: current.x,
-                y: current.y,
-                w: current.w,
-                h: current.h,
-                scrollExpanded: 0,
-              });
-            }
+      const current = ghostRef.current;
+      setDragGhost(null);
+      if (current && op.template === activeTemplate) {
+        if (current.invalid) {
+          sound.playUiTick();
+          showToast('Эта область уже занята другим блоком');
+          return;
+        }
+        const changed =
+          current.x !== op.origX ||
+          current.y !== op.origY ||
+          current.w !== op.origW ||
+          current.h !== op.origH;
+        if (changed) {
+          sound.playStoneDrop();
+          if (op.kind === 'resize') {
+            handleResizeRect(current.instanceId, {
+              x: current.x,
+              y: current.y,
+              w: current.w,
+              h: current.h,
+            });
+          } else if (current.drop) {
+            const blocks = current.drop;
+            updateActiveTemplate(t => withBlocks(t, blocks));
           }
         }
-        return null;
-      });
+      }
     };
 
+    const cancelPointerOp = () => {
+      pointerOpRef.current = null;
+      setDragGhost(null);
+    };
+    window.addEventListener('pointercancel', cancelPointerOp);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     return () => {
+      window.removeEventListener('pointercancel', cancelPointerOp);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
     };
-  }, [activeTemplate, handleResizeRect, handleUpdateBlock, showToast]);
+  }, [activeTemplate, handleResizeRect, updateActiveTemplate, showToast]);
 
   // HTML5 drag-and-drop from the left library drawer onto the grid
   const handleDragStartLibraryRule = (rule: RuleBlock, e: React.DragEvent) => {
@@ -897,6 +989,7 @@ export const App: React.FC = () => {
 
   const handleDropLibraryRule = (e: React.DragEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     const ruleId = e.dataTransfer.getData('text/gmhelper-rule-id');
     if (!ruleId || !activeTemplate || !gridRef.current) return;
     const rule = rulesById[ruleId];
@@ -909,11 +1002,11 @@ export const App: React.FC = () => {
   };
 
   // Template management (unlimited templates per mode)
-  const handleCreateTemplate = () => {
+  const handleCreateTemplate = (system?:string) => {
     sound.playUiTick();
     const id = `${mode}-tpl-${Date.now()}`;
     const newTpl: ScreenTemplate = {
-      id,
+      id, system,
       name: mode === 'digital' ? `Ширма #${modeTemplates.length + 1}` : `Лист #${modeTemplates.length + 1}`,
       mode,
       cols: 6,
@@ -926,8 +1019,20 @@ export const App: React.FC = () => {
       sealed: false,
       updatedAt: Date.now(),
     };
-    setTemplates((prev) => [...prev, newTpl]);
+    change(prev => ({ ...prev, templates: [...prev.templates, newTpl] }));
     setActiveTemplateIdByMode((prev) => ({ ...prev, [mode]: id }));
+  };
+
+  const reorder = (from: string, to: string) => {
+    change(prev => ({ ...prev, templates: reorderSheets(prev.templates, from, to) }));
+    setTplMenuOpen(false);
+  };
+  const index = modeTemplates.indexOf(activeTemplate);
+  const duplicate = () => {
+    const copy = copySheet(activeTemplate);
+    change(prev => ({ ...prev, templates: [...prev.templates, copy] }));
+    setActiveTemplateIdByMode(prev => ({ ...prev, [mode]: copy.id }));
+    setTplMenuOpen(false);
   };
 
   const handleDeleteTemplate = (tplId: string) => {
@@ -937,8 +1042,7 @@ export const App: React.FC = () => {
     }
     sound.playUiTick();
     const remaining = modeTemplates.filter((t) => t.id !== tplId);
-    pushUndoSnapshot(templatesRef.current);
-    setTemplates((prev) => prev.filter((t) => t.id !== tplId));
+    change(prev => ({ ...prev, templates: prev.templates.filter(t => t.id !== tplId) }));
     if (activeTemplate?.id === tplId && remaining[0]) {
       setActiveTemplateIdByMode((prev) => ({ ...prev, [mode]: remaining[0].id }));
     }
@@ -961,98 +1065,36 @@ export const App: React.FC = () => {
   };
 
   const handleChangePrintFormat = (fmtId: PrintFormatId) => {
-    if (!activeTemplate || activeTemplate.printFormat === fmtId) return;
+    if (!activeTemplate) return;
+    if (activeTemplate.printFormat === fmtId) {
+      const preset = PRINT_FORMATS[fmtId];
+      if (activeTemplate.paper) updateActiveTemplate(t => ({ ...t, paper: { ...t.paper!,
+        width:preset.widthMm, height:preset.heightMm, margin:Math.min(t.paper!.margin,60) } }));
+      return;
+    }
     sound.playUiTick();
-    const fmt = PRINT_FORMATS[fmtId];
-
-    updateActiveTemplate((tpl) => {
-      // Save current format's layout before switching (so returning restores exact positions!)
-      const nextLayouts: Partial<Record<PrintFormatId, PlacedBlock[]>> = {
-        ...(tpl.layoutsByFormat ?? {}),
-        [tpl.printFormat]: tpl.blocks.map((b) => ({ ...b })),
-      };
-
-      const savedForTarget = nextLayouts[fmtId];
-      let nextBlocks: PlacedBlock[];
-      let nextRows = fmt.rows;
-
-      if (savedForTarget && !hasOverlappingBlocks(savedForTarget)) {
-        // Restore saved positions for matching blocks, and cleanly pack any newly added blocks
-        const savedMap = new Map(savedForTarget.map((b) => [b.instanceId, b]));
-        const restored: PlacedBlock[] = [];
-        const extras: PlacedBlock[] = [];
-
-        for (const cur of tpl.blocks) {
-          const prev = savedMap.get(cur.instanceId);
-          if (prev) {
-            restored.push({ ...cur, x: prev.x, y: prev.y, w: prev.w, h: prev.h });
-          } else {
-            extras.push(cur);
-          }
-        }
-
-        if (extras.length === 0 && !hasOverlappingBlocks(restored)) {
-          nextBlocks = restored;
-          const maxRow = restored.reduce((m, b) => Math.max(m, b.y + b.h), fmt.rows);
-          nextRows = Math.max(fmt.rows, maxRow);
-        } else {
-          const isPortrait = fmt.heightMm > fmt.widthMm;
-          const packed = reflowBlocksWithoutOverlap(
-            [...restored, ...extras],
-            fmt.cols,
-            fmt.rows,
-            isPortrait,
-          );
-          nextBlocks = packed.blocks;
-          nextRows = packed.rows;
-        }
-      } else {
-        // First time opening this print format: smart collision-free auto-reflow (compact in Portrait!)
-        const isPortrait = fmt.heightMm > fmt.widthMm;
-        const packed = reflowBlocksWithoutOverlap(tpl.blocks, fmt.cols, fmt.rows, isPortrait);
-        nextBlocks = packed.blocks;
-        nextRows = packed.rows;
-      }
-
-      return {
-        ...tpl,
-        printFormat: fmtId,
-        cols: fmt.cols,
-        rows: nextRows,
-        blocks: nextBlocks,
-        layoutsByFormat: nextLayouts,
-        fillers: [],
-        sealed: false,
-      };
-    });
+    if (activeTemplate.blocks.some(b => b.locked)) return showToast('Сначала открепите блоки на листе');
+    updateActiveTemplate(t => printLayout(t, fmtId));
   };
 
   const handleTidyPrintLayout = () => {
     if (!activeTemplate) return;
-    sound.playRuneChime();
-    const fmt = PRINT_FORMATS[activeTemplate.printFormat];
-    const isPortrait = fmt.heightMm > fmt.widthMm;
-    updateActiveTemplate((tpl) => {
-      const packed = reflowBlocksWithoutOverlap(tpl.blocks, fmt.cols, fmt.rows, isPortrait);
-      return {
-        ...tpl,
-        cols: fmt.cols,
-        rows: packed.rows,
-        blocks: packed.blocks,
-        fillers: [],
-        sealed: false,
-      };
-    });
-    showToast('Блоки аккуратно расставлены без наложений');
+    if (activeTemplate.blocks.some(b => b.locked)) return showToast('Сначала открепите блоки на листе');
+    if (updateActiveTemplate(t => printLayout(t, t.printFormat, true))) {
+      sound.playRuneChime();
+      showToast('Блоки аккуратно расставлены без наложений');
+    }
   };
 
   const handleSaveCustomRule = (rule: RuleBlock, isEdit: boolean) => {
+    rule = { ...rule, system: isEdit ? customRules.find(r=>r.id===rule.id)?.system : activeTemplate.system };
     if (isEdit) {
-      setCustomRules((prev) => prev.map((r) => (r.id === rule.id ? rule : r)));
+      change(prev => ({
+        ...prev, customRules: prev.customRules.map(r => r.id === rule.id ? rule : r),
+      }));
       showToast(`Блок «${rule.title}» обновлён`);
     } else {
-      setCustomRules((prev) => [rule, ...prev]);
-      handleAddRule(rule);
+      handleAddRule(rule, undefined, true);
     }
     setEditingCustomRule(null);
     setEditingNpcRule(null);
@@ -1079,8 +1121,9 @@ export const App: React.FC = () => {
       onConfirm: () => {
         sound.playRuneChime();
         const freshRefs = createReferencePrintTemplates();
-        pushUndoSnapshot(templatesRef.current);
-        setTemplates((prev) => [...prev.filter((t) => t.mode !== 'print'), ...freshRefs]);
+        change(prev => ({
+          ...prev, templates: [...prev.templates.filter(t => t.mode !== 'print'), ...freshRefs],
+        }));
         setActiveTemplateIdByMode((prev) => ({ ...prev, print: freshRefs[0].id }));
         showToast('Загружены 4 листа ширмы D&D 5e24 из референсов!');
       },
@@ -1088,90 +1131,67 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteCustomRule = (ruleId: string) => {
-    setCustomRules((prev) => prev.filter((r) => r.id !== ruleId));
-    pushUndoSnapshot(templatesRef.current);
-    setTemplates((prev) =>
-      prev.map((t) => ({
-        ...t,
-        blocks: t.blocks.filter((b) => b.ruleId !== ruleId),
+    const removeRule = (blocks: PlacedBlock[]) => blocks
+      .filter(b => b.ruleId !== ruleId)
+      .map(b => b.backRuleId === ruleId ? { ...b, backRuleId: undefined } : b);
+    change(prev => ({
+      customRules: prev.customRules.filter(r => r.id !== ruleId),
+      templates: prev.templates.map(t => ({
+        ...t, blocks: removeRule(t.blocks),
+        layoutsByFormat: t.layoutsByFormat && Object.fromEntries(
+          Object.entries(t.layoutsByFormat).map(([format, blocks]) => [format, removeRule(blocks)]),
+        ),
       })),
-    );
+    }));
   };
 
-  const handleImportJson = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleExport = async () => {
+    if (!activeTemplate) return;
+    try {
+      // Text-only sheets remain exportable if the media store is unavailable.
+      exportTemplateBundle(activeTemplate, customRules, await loadAllUserImages().catch(() => []));
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Не удалось экспортировать набор.');
+    }
+  };
+
+  const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const data = JSON.parse(String(reader.result));
-        if (!data?.template?.blocks) throw new Error('invalid');
-
-        // Restore any bundled local user images into IndexedDB so maps & custom arts appear immediately
-        let restoredImagesCount = 0;
-        if (Array.isArray(data.userImages) && data.userImages.length > 0) {
-          const validImages = data.userImages.filter(
-            (img: unknown): img is UserImageRecord =>
-              Boolean(
-                img &&
-                  typeof img === 'object' &&
-                  'id' in img &&
-                  'dataUrl' in img &&
-                  typeof (img as UserImageRecord).id === 'string' &&
-                  typeof (img as UserImageRecord).dataUrl === 'string',
-              ),
-          );
-          for (const img of validImages) {
-            try {
-              await saveUserImageRecord(img);
-              restoredImagesCount++;
-            } catch {
-              // ignore individual IndexedDB failure
-            }
-          }
-          if (validImages.length > 0) {
-            setUserImages((prev) => {
-              const map = new Map(prev.map((x) => [x.id, x]));
-              for (const img of validImages) map.set(img.id, img);
-              return Array.from(map.values()).sort((a, b) => b.createdAt - a.createdAt);
-            });
-          }
-        }
-
-        const imported: ScreenTemplate = migrateTemplateArtPaths({
-          ...data.template,
-          id: `imp-${Date.now()}`,
-          mode,
-          name: `${data.template.name} (импорт)`,
-          updatedAt: Date.now(),
-        });
-        if (Array.isArray(data.customRules) && data.customRules.length > 0) {
-          setCustomRules((prev) => {
-            const existingIds = new Set(prev.map((r) => r.id));
-            const fresh = data.customRules.filter((r: RuleBlock) => !existingIds.has(r.id));
-            return [...fresh, ...prev];
-          });
-        }
-        setTemplates((prev) => [...prev, imported]);
-        setActiveTemplateIdByMode((prev) => ({ ...prev, [mode]: imported.id }));
-        sound.playRuneChime();
-        showToast(
-          restoredImagesCount > 0
-            ? `Импортирован набор «${data.template.name}» (+${restoredImagesCount} изобр.)`
-            : `Импортирован набор «${data.template.name}»`,
-        );
-      } catch {
-        showToast('Не удалось прочитать файл шаблона JSON.');
-      }
-    };
-    reader.readAsText(file);
     e.target.value = '';
+    if (!file || busy) return;
+    if (damaged) {
+      showToast('Сначала завершите восстановление локальных данных.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const input: unknown = JSON.parse(await file.text());
+      const media = await loadAllUserImages();
+      const before = latest.current;
+      const plan = prepareImport(input, before, media);
+      if (plan.newImages.length) await addUserImages(plan.newImages);
+      if (latest.current !== before || !change(() => plan.workspace, { requireSave: true })) {
+        if (plan.newImages.length) await deleteUserImages(plan.newImages.map(i => i.id));
+        throw new Error('Импорт отменён. Не удалось сохранить изменения.');
+      }
+      setUserImages([...plan.newImages, ...media]);
+      setMode(plan.first.mode);
+      setActiveTemplateIdByMode(prev => ({ ...prev, [plan.first.mode]: plan.first.id }));
+      showToast(`Импортировано шаблонов: ${plan.count}, новых изображений: ${plan.newImages.length}.`);
+    } catch (error) {
+      showToast(error instanceof Error && error.name === 'Error'
+        ? error.message : 'Не удалось прочитать файл или сохранить изображения.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
-    <GlossaryProvider>
+    <GlossaryProvider entries={activeTemplate.glossary} standard={activeTemplate.system === undefined}>
       <div
-        className={`app-shell theme-${activeTemplate?.themeId ?? 'obsidian-gold'}`}
+        className={`app-shell ${readOnly ? 'read-only' : ''} ${focus ? 'reader-focus' : ''} theme-${activeTemplate?.themeId ?? 'obsidian-gold'}`}
+        aria-busy={busy}
+        inert={busy}
         style={{
           ['--accent' as string]: theme.accent,
           ['--accent-soft' as string]: theme.accentSoft,
@@ -1181,6 +1201,23 @@ export const App: React.FC = () => {
           ['--rune-glow' as string]: theme.runeGlow,
         }}
       >
+        {(damaged || saveError) && (
+          <div className="storage-warning no-print" role="alert">
+            <span>{saveError || 'Часть записей повреждена. Исправные листы открыты, автосохранение приостановлено.'}</span>
+            <button type="button" onClick={handleBackup}>Скачать копию</button>
+            {damaged && (
+              <button type="button" onClick={() => setDialogRequest({
+                kind: 'confirm', title: 'Сохранить восстановленные данные?',
+                message: 'Повреждённые записи будут заменены открытыми листами. Сначала скачайте копию с исходными данными.',
+                confirmLabel: 'Заменить', danger: true, onConfirm: resumeSaving,
+              })}>Завершить восстановление</button>
+            )}
+          </div>
+        )}
+        {focus && <div className="focus-actions no-print">
+          <button title="Поиск" onClick={() => setPanel('search')}><Search size={16}/></button>
+          <button title="Выйти из полноэкранного режима" onClick={fullscreen}><Minimize size={16}/></button>
+        </div>}
         {/* ================= TOP HEADER BAR ================= */}
         <header className="top-bar no-print">
           <div className="top-bar-left">
@@ -1201,7 +1238,7 @@ export const App: React.FC = () => {
               <span className="brand-d20">20</span>
               <div className="brand-text">
                 <strong>Скрижаль Мастера</strong>
-                <small>D&D 5e 2024</small>
+                <small>{systemLabel(activeTemplate.system)}</small>
               </div>
             </div>
 
@@ -1237,7 +1274,7 @@ export const App: React.FC = () => {
               <>
                 <button
                   type="button"
-                  className={`icon-pill-btn ${activeTemplate?.surfaceStyle === 'tablet-3d' ? 'active' : ''}`}
+                  className={`icon-pill-btn edit-style ${activeTemplate?.surfaceStyle === 'tablet-3d' ? 'active' : ''}`}
                   onClick={() => {
                     sound.playStoneDrop();
                     updateActiveTemplate((tpl) => ({
@@ -1256,7 +1293,7 @@ export const App: React.FC = () => {
                   className={`icon-pill-btn hide-mobile-top ${!isEditMode ? 'active' : ''}`}
                   onClick={() => {
                     sound.playUiTick();
-                    setIsEditMode((v) => !v);
+                    setTplMenuOpen(false); setThemeMenuOpen(false); setIsEditMode(v => !v);
                   }}
                   title={
                     isEditMode
@@ -1308,6 +1345,9 @@ export const App: React.FC = () => {
 
               {themeMenuOpen && (
                 <div className="theme-dropdown" onMouseLeave={() => setThemeMenuOpen(false)}>
+                  <button className="studio-action" onClick={() => { setThemeMenuOpen(false); setPanel('sheetDesign'); }}>
+                    <Palette size={14}/>Оформление и надписи
+                  </button>
                   {mode === 'digital' && (
                     <div className="theme-dropdown-surface">
                       <div className="theme-dropdown-title">Стиль блоков</div>
@@ -1395,6 +1435,15 @@ export const App: React.FC = () => {
                 return (
                   <div
                     key={tpl.id}
+                    ref={isActive ? activeTab : undefined}
+                    draggable={!readOnly}
+                    onDragStart={e => e.dataTransfer.setData('text/gmhelper-tab', tpl.id)}
+                    onDragOver={e => e.preventDefault()}
+                    onDrop={e => {
+                      e.preventDefault();
+                      const from = e.dataTransfer.getData('text/gmhelper-tab');
+                      if (!readOnly && from && from !== tpl.id) reorder(from, tpl.id);
+                    }}
                     className={`tpl-tab ${isActive ? 'active' : ''}`}
                     onClick={() => {
                       sound.playUiTick();
@@ -1406,7 +1455,7 @@ export const App: React.FC = () => {
                       className="tpl-tab-name"
                       onDoubleClick={(e) => {
                         e.stopPropagation();
-                        handleRenameTemplate();
+                        if (!readOnly) handleRenameTemplate();
                       }}
                     >
                       {tpl.name}
@@ -1432,7 +1481,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               className="tpl-add-btn"
-              onClick={handleCreateTemplate}
+              onClick={() => handleCreateTemplate(activeTemplate.system)}
               title="Создать новый шаблон"
             >
               <Plus size={13} />
@@ -1504,9 +1553,9 @@ export const App: React.FC = () => {
               type="button"
               className="tpl-util-btn tpl-undo-btn"
               onClick={handleUndo}
-              disabled={undoStack.length === 0}
+              disabled={!canUndo}
               title={
-                undoStack.length > 0
+                canUndo
                   ? 'Отменить последнее изменение (Ctrl+Z)'
                   : 'Нет действий для отмены'
               }
@@ -1515,6 +1564,10 @@ export const App: React.FC = () => {
               <Undo2 size={14} />
             </button>
 
+            <button type="button" className="tpl-util-btn tpl-redo-btn" disabled={!canRedo}
+              onClick={handleRedo} title="Повторить (Ctrl+Y)" aria-label="Повторить"><Redo2 size={14}/></button>
+            <button type="button" className="tpl-util-btn" title="Поиск по всем ширмам (Ctrl+K)" onClick={() => setPanel('search')}><Search size={14}/></button>
+            {mode === 'digital' && <button className="tpl-util-btn" title="Полноэкранный режим" onClick={fullscreen}><Fullscreen size={14}/></button>}
             <div className="tpl-menu-wrap">
               <button
                 type="button"
@@ -1527,6 +1580,14 @@ export const App: React.FC = () => {
 
               {tplMenuOpen && (
                 <div className="tpl-menu-dropdown" onMouseLeave={() => setTplMenuOpen(false)}>
+                  <button onClick={() => { setTplMenuOpen(false); setPanel('sheetDesign'); }}><Palette size={14}/>Оформление и надписи</button>
+                  <button onClick={duplicate}><Copy size={14}/>Дублировать шаблон</button>
+                  <button onClick={openSystems}><BookOpen size={14}/>Системы и комплекты</button>
+                  <button onClick={() => { setTplMenuOpen(false); setPanel('grid'); }}><LayoutGrid size={14}/>Размер сетки</button>
+                  <button disabled={!index} onClick={() => reorder(activeTemplate.id, modeTemplates[index - 1].id)}>
+                    <ArrowLeft size={14}/>Вкладку влево</button>
+                  <button disabled={index === modeTemplates.length - 1} onClick={() => reorder(activeTemplate.id, modeTemplates[index + 1].id)}>
+                    <ArrowRight size={14}/>Вкладку вправо</button>
                   <button
                     type="button"
                     onClick={() => {
@@ -1540,9 +1601,7 @@ export const App: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setTplMenuOpen(false);
-                      if (activeTemplate) {
-                        exportTemplateBundle(activeTemplate, customRules, userImages);
-                      }
+                      void handleExport();
                     }}
                   >
                     <Download size={13} /> Экспорт набора (JSON)
@@ -1555,6 +1614,12 @@ export const App: React.FC = () => {
                     }}
                   >
                     <Upload size={13} /> Импорт набора (JSON)
+                  </button>
+                  <button type="button" onClick={() => {
+                    setTplMenuOpen(false);
+                    void handleBackup();
+                  }}>
+                    <Download size={13} /> Копия всех ширм (JSON)
                   </button>
                   {mode === 'print' && (
                     <button
@@ -1585,12 +1650,17 @@ export const App: React.FC = () => {
         <div className="workspace-body">
           <div className="no-print">
             <RuleLibraryDrawer
-              rules={allRules}
+              readOnly={readOnly} favorites={favorites} toggleFavorite={toggleFavorite}
+              key={systemLabel(activeTemplate.system)}
+              standard={activeTemplate.system === undefined} systemName={systemLabel(activeTemplate.system)}
+              openSystems={openSystems}
+              rules={library}
               placedRuleCounts={placedRuleCounts}
               occupancy={occupancy}
               isOpen={isLibraryOpen}
               onClose={() => setIsLibraryOpen(false)}
               onAddRule={(r) => handleAddRule(r)}
+              onPreview={rule => { setPreviewRule(rule); setPanel('preview'); }}
               onDragStartRule={handleDragStartLibraryRule}
               onOpenCustomModal={() => {
                 setEditingCustomRule(null);
@@ -1608,14 +1678,14 @@ export const App: React.FC = () => {
 
           <main className="canvas-stage">
             {mode === 'digital' && activeTemplate && useMobileStack ? (
-              <div className={`mobile-deck-scroller bg-${activeTemplate.surfaceStyle}`}>
+              <div style={designStyle(activeTemplate.design, userImagesById)} className={`mobile-deck-scroller bg-${activeTemplate.surfaceStyle}`}>
                 <div className={`mobile-cards-deck style-${activeTemplate.surfaceStyle}`}>
                   {activeTemplate.blocks.length === 0 ? (
                     <div className="empty-board-prompt mobile-empty-prompt">
                       <Sparkles size={26} />
                       <h3>Пустая ширма готова</h3>
                       <p>
-                        Нажмите <strong>«Правила»</strong> внизу, чтобы добавить таблицы 5e24,
+                        Нажмите <strong>«Правила»</strong> внизу, чтобы добавить таблицы,
                         свои заметки или карту.
                       </p>
                       <button
@@ -1635,7 +1705,7 @@ export const App: React.FC = () => {
                           key={block.instanceId}
                           block={block}
                           rule={rule}
-                          allRules={allRules}
+                          allRules={backOptions}
                           userImagesById={userImagesById}
                           cols={activeTemplate.cols}
                           rows={activeTemplate.rows}
@@ -1649,6 +1719,7 @@ export const App: React.FC = () => {
                           onResizeBlock={handleResizeBlock}
                           onEditRule={handleOpenEditRule}
                           onRemove={handleRemoveBlock}
+                          onRead={openReader} onActions={openActions}
                           onStartDrag={(id, e) => startPointerOp('drag', id, e)}
                           onStartResize={(id, dir, e) => startPointerOp('resize', id, e, dir)}
                         />
@@ -1671,7 +1742,7 @@ export const App: React.FC = () => {
                                   : 'stone'
                             }
                             userImagesById={userImagesById}
-                            onPickArt={handlePickFillerArt}
+                            onPickArt={readOnly ? undefined : handlePickFillerArt}
                           />
                         </div>
                       ))}
@@ -1701,6 +1772,7 @@ export const App: React.FC = () => {
                         : ''
                     }`}
                     style={{
+                      ...designStyle(activeTemplate.design, userImagesById),
                       width: '100%',
                       height: '100%',
                       gridTemplateColumns: `repeat(${activeTemplate.cols}, minmax(0, 1fr))`,
@@ -1709,6 +1781,7 @@ export const App: React.FC = () => {
                     onDragOver={(e) => e.preventDefault()}
                     onDrop={handleDropLibraryRule}
                   >
+                    <Decorations face={activeTemplate} media={userImagesById}/>
                     {/* Clickable empty cells in edit mode so users can add art directly! */}
                     {isEditMode && (
                       <div
@@ -1743,14 +1816,14 @@ export const App: React.FC = () => {
                   {/* Drag / resize snap preview */}
                   {dragGhost && (
                     <div
-                      className={`grid-drag-ghost ${dragGhost.invalid ? 'is-invalid' : ''}`}
+                      className={`grid-drag-ghost ${dragGhost.swap ? 'is-swap' : ''} ${dragGhost.invalid ? 'is-invalid' : ''}`}
                       style={{
                         gridColumn: `${dragGhost.x + 1} / span ${dragGhost.w}`,
                         gridRow: `${dragGhost.y + 1} / span ${dragGhost.h}`,
                       }}
                     >
                       <span>
-                        {dragGhost.invalid ? 'Занято!' : `${dragGhost.w}×${dragGhost.h}`}
+                        {dragGhost.swap ? 'Обмен' : dragGhost.invalid ? 'Занято!' : `${dragGhost.w}×${dragGhost.h}`}
                       </span>
                     </div>
                   )}
@@ -1768,7 +1841,7 @@ export const App: React.FC = () => {
                             : 'stone'
                       }
                       userImagesById={userImagesById}
-                      onPickArt={handlePickFillerArt}
+                      onPickArt={readOnly ? undefined : handlePickFillerArt}
                     />
                   ))}
 
@@ -1781,7 +1854,7 @@ export const App: React.FC = () => {
                         key={block.instanceId}
                         block={block}
                         rule={rule}
-                        allRules={allRules}
+                        allRules={backOptions}
                         userImagesById={userImagesById}
                         cols={activeTemplate.cols}
                         rows={activeTemplate.rows}
@@ -1791,6 +1864,7 @@ export const App: React.FC = () => {
                         onResizeBlock={handleResizeBlock}
                         onEditRule={handleOpenEditRule}
                         onRemove={handleRemoveBlock}
+                        onRead={openReader} onActions={openActions}
                         onStartDrag={(id, e) => startPointerOp('drag', id, e)}
                         onStartResize={(id, dir, e) => startPointerOp('resize', id, e, dir)}
                         isDragging={dragGhost?.instanceId === block.instanceId}
@@ -1799,14 +1873,12 @@ export const App: React.FC = () => {
                   })}
 
                   {/* Empty canvas prompt if no blocks placed */}
-                  {activeTemplate.blocks.length === 0 && (
+                  {activeTemplate.blocks.length === 0 && !activeTemplate.decorations?.length && !activeTemplate.fillers.length && (
                     <div className="empty-board-prompt">
                       <Sparkles size={28} />
                       <h3>Пустая ширма готова к сборке</h3>
                       <p>
-                        Перетащите правила из левой библиотеки или нажмите <strong>+</strong>,
-                        затем нажмите <strong>«Создать ширму»</strong>, чтобы проявить руны в
-                        пустых ячейках.
+                        Откройте библиотеку и выберите блок. Для новой системы откройте «Системы и комплекты».
                       </p>
                       <button
                         type="button"
@@ -1823,6 +1895,9 @@ export const App: React.FC = () => {
             ) : (
               activeTemplate && (
                 <PrintSheetView
+                  sheets={modeTemplates}
+                  onPaper={paper => updateActiveTemplate(t => ({...t, paper}))}
+                  onPlayer={() => setPanel('playerDesign')}
                   template={activeTemplate}
                   rulesById={rulesById}
                   userImagesById={userImagesById}
@@ -1834,6 +1909,7 @@ export const App: React.FC = () => {
                   onAddArtQuick={handleAddArtQuick}
                   onAddArtAtCell={handleAddArtAtCell}
                   onPickFillerArt={handlePickFillerArt}
+                  onActions={openActions}
                   onStartDrag={(id, e) => startPointerOp('drag', id, e)}
                   onStartResize={(id, dir, e) => startPointerOp('resize', id, e, dir)}
                   dragGhost={dragGhost}
@@ -1845,9 +1921,64 @@ export const App: React.FC = () => {
           </main>
         </div>
 
+        {panel === 'systems' && <Panel wide title="Системы и комплекты" close={closePanel}>
+          <Systems sheet={activeTemplate} workspace={workspace}
+            apply={next=>{updateActiveTemplate(()=>next); closePanel();}}
+            blank={system=>{handleCreateTemplate(system); closePanel(); setIsLibraryOpen(!isMobileViewport);}}
+            load={()=>{closePanel(); importInputRef.current?.click();}}
+            add={data=>{
+              change(prev=>({templates:[...prev.templates,...data.templates],customRules:[...data.customRules,...prev.customRules]}));
+              selectSheet(data.templates.find(t=>t.mode===mode) ?? data.templates[0]);
+              closePanel(); setIsLibraryOpen(!isMobileViewport);
+            }}/>
+        </Panel>}
+        {(panel === 'sheetDesign' || panel === 'blockDesign' || panel === 'playerDesign') &&
+          <Panel wide title={panel === 'blockDesign' ? 'Стиль блока' : panel === 'playerDesign' ? 'Сторона игроков' : 'Оформление и надписи'} close={closePanel}>
+            <DesignStudio sheet={activeTemplate} templates={templates} media={userImagesById} images={userImages}
+              block={panel === 'blockDesign' ? selectedBlock : undefined}
+              rule={selectedBlock && rulesById[selectedBlock.ruleId]} player={panel === 'playerDesign'}
+              upload={handleUploadUserImage} save={next => { updateActiveTemplate(() => next); closePanel(); }}/>
+          </Panel>}
+        {panel === 'grid' && <Panel title="Размер сетки" close={closePanel}>
+          <GridForm sheet={activeTemplate} apply={sheet => { updateActiveTemplate(() => sheet); closePanel(); }}/>
+        </Panel>}
+        {panel === 'search' && <Panel title="Поиск по ширмам" close={closePanel} wide>
+          <SheetSearch templates={templates} rules={rulesById} open={(sheet, block) => {
+            selectSheet(sheet);
+            setIsLibraryOpen(false);
+            if (block) openReader(block);
+            else closePanel();
+          }}/>
+        </Panel>}
+        {(panel === 'preview' || panel === 'read') && previewRule && <Panel title={previewRule.title} close={closePanel} wide>
+          <div className="studio-actions">
+            <Favorite rule={previewRule} favorites={favorites} toggle={toggleFavorite}/>
+            {panel === 'preview' && !readOnly && <button className="btn-primary" disabled={!occupancy.freeCells} onClick={() => {
+              handleAddRule(previewRule); closePanel();
+            }}>{occupancy.freeCells ? 'Добавить на ширму' : 'На листе нет места'}</button>}
+          </div>
+          <Reader rule={previewRule} rules={rulesById} block={panel === 'read' ? selectedBlock : undefined} media={userImagesById}/>
+        </Panel>}
+        {panel === 'block' && selectedBlock && <Panel title={rulesById[selectedBlock.ruleId].title} close={closePanel}>
+          <BlockActions block={selectedBlock} sheet={activeTemplate} templates={templates}
+            lock={() => { handleUpdateBlock(blockId, { locked: !selectedBlock.locked }); closePanel(); }}
+            transfer={(target, move) => {
+              const next = transferBlock(templates, activeTemplate, selectedBlock, target, move);
+              if (!next) return false;
+              change(prev => ({ ...prev, templates: next }));
+              setMode(target.mode);
+              setActiveTemplateIdByMode(prev => ({ ...prev, [target.mode]: target.id }));
+              closePanel();
+              return true;
+            }}>
+            <button onClick={() => setPanel('blockDesign')}><Palette size={16}/>Оформление</button>
+            <button onClick={() => openReader(selectedBlock)}><BookOpen size={16}/>Читать</button>
+          </BlockActions>
+        </Panel>}
         {/* Custom Block / Table Modal */}
         <CustomBlockModal
           isOpen={isCustomModalOpen}
+          standard={activeTemplate.system === undefined}
           editingRule={editingCustomRule}
           userImagesById={userImagesById}
           onClose={() => {
@@ -1906,7 +2037,7 @@ export const App: React.FC = () => {
 
           <button
             type="button"
-            className="mob-nav-btn"
+            className="mob-nav-btn edit-art"
             onClick={handleAddArtQuick}
           >
             <ImagePlus size={18} />
@@ -1915,7 +2046,7 @@ export const App: React.FC = () => {
 
           <button
             type="button"
-            className="mob-nav-btn accent"
+            className="mob-nav-btn accent edit-art"
             onClick={handleSealScreen}
           >
             <Sparkles size={18} />
@@ -1931,7 +2062,7 @@ export const App: React.FC = () => {
                   sound.playUiTick();
                   setMobileLayout((prev) => (prev === 'stack' ? 'grid' : 'stack'));
                 }}
-                title="Переключить между мобильной лентой и сеткой 6×4"
+                title="Переключить между мобильной лентой и сеткой"
               >
                 {mobileLayout === 'stack' ? <LayoutGrid size={18} /> : <LayoutList size={18} />}
                 <span>{mobileLayout === 'stack' ? 'Сетка' : 'Лента'}</span>
@@ -1942,7 +2073,7 @@ export const App: React.FC = () => {
                 className={`mob-nav-btn ${!isEditMode ? 'active' : ''}`}
                 onClick={() => {
                   sound.playUiTick();
-                  setIsEditMode((v) => !v);
+                  setTplMenuOpen(false); setThemeMenuOpen(false); setIsEditMode(v => !v);
                 }}
               >
                 {isEditMode ? <Eye size={18} /> : <Edit3 size={18} />}
@@ -1988,6 +2119,7 @@ export const App: React.FC = () => {
           </a>
         </div>
 
+        {busy && <div className="toast-banner no-print">Сохранение данных…</div>}
         {/* Floating Toast */}
         {toast && <div className="toast-banner no-print">{toast}</div>}
       </div>

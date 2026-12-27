@@ -1,5 +1,7 @@
 import { RuleBlock, ScreenTemplate, UserImageRecord } from '../types';
-import { createInitialTemplates, createReferencePrintTemplates } from '../data/presets';
+import * as v from 'valibot';
+import { createInitialTemplates } from '../data/presets';
+import { builtInIds, ruleSchema, templateSchema } from './validation';
 import { PRINT_FORMATS } from '../data/themes';
 import { hasOverlappingBlocks, reflowBlocksWithoutOverlap } from './emptyCellFiller';
 
@@ -20,77 +22,106 @@ export function migrateTemplateArtPaths(tpl: ScreenTemplate): ScreenTemplate {
   return changed ? { ...tpl, fillers: nextFillers } : tpl;
 }
 
-export function loadTemplates(): ScreenTemplate[] {
+export interface Workspace {
+  templates: ScreenTemplate[];
+  customRules: RuleBlock[];
+}
+
+export function readStorage() {
+  return {
+    templates: localStorage.getItem(TEMPLATES_KEY),
+    customRules: localStorage.getItem(CUSTOM_RULES_KEY),
+  };
+}
+
+export function resetStorage() {
+  localStorage.removeItem(TEMPLATES_KEY);
+  localStorage.removeItem(CUSTOM_RULES_KEY);
+}
+
+export function normalizeTemplate(template: ScreenTemplate): ScreenTemplate {
+  const tpl = migrateTemplateArtPaths(template);
+  if (!hasOverlappingBlocks(tpl.blocks)) return tpl;
+  const minRows = tpl.mode === 'print' ? PRINT_FORMATS[tpl.printFormat].rows : tpl.rows;
+  const packed = reflowBlocksWithoutOverlap(tpl.blocks, tpl.cols, minRows);
+  return { ...tpl, ...packed, fillers: [], sealed: false };
+}
+
+export function loadWorkspace() {
+  let damaged = false;
+  let raw: ReturnType<typeof readStorage> | null = null;
   try {
-    const raw = localStorage.getItem(TEMPLATES_KEY);
-    if (!raw) return createInitialTemplates();
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      let list = parsed as ScreenTemplate[];
-
-      // If user only had the old 2 starter print sheets, smoothly upgrade to the 4 reference sheets!
-      const printTemplates = list.filter((t) => t.mode === 'print');
-      const onlyLegacyStarterPrint =
-        printTemplates.length > 0 &&
-        printTemplates.every((t) => t.id === 'print-sheet-1' || t.id === 'print-sheet-2');
-
-      if (onlyLegacyStarterPrint) {
-        const digitalOnly = list.filter((t) => t.mode !== 'print');
-        list = [...digitalOnly, ...createReferencePrintTemplates()];
-      }
-
-      // Self-heal overlapping print layouts & migrate legacy .jpg built-in art paths to .webp
-      return list.map((rawTpl) => {
-        const tpl = migrateTemplateArtPaths(rawTpl);
-        if (tpl.mode === 'print' && hasOverlappingBlocks(tpl.blocks)) {
-          const fmt = PRINT_FORMATS[tpl.printFormat ?? 'a4-landscape'];
-          const reflowed = reflowBlocksWithoutOverlap(tpl.blocks, fmt.cols, fmt.rows);
-          return {
-            ...tpl,
-            cols: fmt.cols,
-            rows: reflowed.rows,
-            blocks: reflowed.blocks,
-            fillers: [],
-            sealed: false,
-          };
+    raw = readStorage();
+  } catch {
+    damaged = true;
+  }
+  function recover<T extends { id: string }>(source: string | null, schema: v.GenericSchema<unknown, T>) {
+    const records: T[] = [];
+    const ids = new Set<string>();
+    if (source === null) return records;
+    try {
+      const items: unknown = JSON.parse(source);
+      if (!Array.isArray(items)) throw new Error();
+      for (const item of items) {
+        const result = v.safeParse(schema, item, { abortEarly: true });
+        if (!result.success || ids.has(result.output.id)) {
+          damaged = true;
+          continue;
         }
-        return tpl;
-      });
+        records.push(result.output);
+        ids.add(result.output.id);
+      }
+    } catch {
+      damaged = true;
     }
-  } catch {
-    // ignore corrupted storage
+    return records;
   }
-  return createInitialTemplates();
+
+  const customRules = recover(raw?.customRules ?? null, ruleSchema);
+  const known = new Set([...builtInIds, ...customRules.map(r => r.id)]);
+  const templates = recover(raw?.templates ?? null, templateSchema).map(t => {
+    const blocks = t.blocks.filter(b => known.has(b.ruleId)).map(b =>
+      b.backRuleId && !known.has(b.backRuleId) ? { ...b, backRuleId: undefined } : b,
+    );
+    if (blocks.length !== t.blocks.length || blocks.some((b, i) => b !== t.blocks[i])) damaged = true;
+    return normalizeTemplate({ ...t, blocks });
+  });
+  if (raw?.templates != null && !templates.length) damaged = true;
+  const initial = createInitialTemplates();
+  for (const mode of ['digital', 'print'] as const) {
+    if (!templates.some(t => t.mode === mode)) {
+      templates.push(...initial.filter(t => t.mode === mode));
+    }
+  }
+  return { workspace: { templates, customRules }, damaged, raw };
 }
 
-export function saveTemplates(templates: ScreenTemplate[]): boolean {
-  try {
-    localStorage.setItem(TEMPLATES_KEY, JSON.stringify(templates));
-    return true;
-  } catch {
-    return false;
+export function assertStorageCurrent(expected: ReturnType<typeof readStorage> | null) {
+  const old = readStorage();
+  if (!expected || old.templates !== expected.templates || old.customRules !== expected.customRules) {
+    throw new Error('В другой вкладке изменились данные. Скачайте копию и перезагрузите страницу.');
   }
 }
 
-export function loadCustomRules(): RuleBlock[] {
+// Preserve both v1 keys so older desktop builds can still read the same data.
+export function saveWorkspace(data: Workspace, expected: ReturnType<typeof readStorage>) {
+  const next = {
+    templates: JSON.stringify(data.templates),
+    customRules: JSON.stringify(data.customRules),
+  };
+  assertStorageCurrent(expected);
+  const rulesChanged = next.customRules !== expected.customRules;
+  if (rulesChanged) localStorage.setItem(CUSTOM_RULES_KEY, next.customRules);
   try {
-    const raw = localStorage.getItem(CUSTOM_RULES_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) return parsed;
-  } catch {
-    // ignore
+    if (next.templates !== expected.templates) localStorage.setItem(TEMPLATES_KEY, next.templates);
+  } catch (error) {
+    if (rulesChanged) {
+      if (expected.customRules === null) localStorage.removeItem(CUSTOM_RULES_KEY);
+      else localStorage.setItem(CUSTOM_RULES_KEY, expected.customRules);
+    }
+    throw error;
   }
-  return [];
-}
-
-export function saveCustomRules(rules: RuleBlock[]): boolean {
-  try {
-    localStorage.setItem(CUSTOM_RULES_KEY, JSON.stringify(rules));
-    return true;
-  } catch {
-    return false;
-  }
+  return next;
 }
 
 export function loadSoundEnabled(): boolean {
@@ -119,6 +150,29 @@ export interface ExportedTemplateBundle {
   userImages: UserImageRecord[];
 }
 
+export function referencedImages({ customRules, templates }: Workspace) {
+  const ids = new Set<string>();
+  for (const rule of customRules) {
+    for (const section of rule.sections) {
+      if (section.type === 'image' && section.imageId) ids.add(section.imageId);
+    }
+  }
+  for (const template of templates) {
+    const sources = [
+      template.design?.src, template.playerFace?.design?.src,
+      ...template.blocks.map(b => b.design?.src),
+      ...(template.savedStyles ?? []).map(s => s.design.src),
+      ...(template.decorations ?? []).map(d => d.src),
+      ...(template.playerFace?.decorations ?? []).map(d => d.src),
+    ];
+    for (const src of sources) if (src?.startsWith('uimg:')) ids.add(src.slice(5));
+    for (const filler of template.fillers) {
+      if (filler.sketchSrc.startsWith('uimg:')) ids.add(filler.sketchSrc.slice(5));
+    }
+  }
+  return ids;
+}
+
 export function buildTemplateBundlePayload(
   template: ScreenTemplate,
   customRules: RuleBlock[],
@@ -131,21 +185,11 @@ export function buildTemplateBundlePayload(
   }
   const bundledCustom = customRules.filter((r) => usedCustomIds.has(r.id));
 
-  // Collect all referenced local IndexedDB image IDs (both from map/image blocks AND from custom art fillers)
-  const usedImageIds = new Set<string>();
-  for (const rule of bundledCustom) {
-    for (const sec of rule.sections) {
-      if (sec.type === 'image' && sec.imageId) {
-        usedImageIds.add(sec.imageId);
-      }
-    }
-  }
-  for (const filler of template.fillers) {
-    if (filler.sketchSrc.startsWith('uimg:')) {
-      usedImageIds.add(filler.sketchSrc.slice(5));
-    }
-  }
+  const usedImageIds = referencedImages({ templates: [template], customRules: bundledCustom });
   const bundledImages = userImages.filter((img) => usedImageIds.has(img.id));
+  if (bundledImages.length !== usedImageIds.size) {
+    throw new Error('Не все изображения доступны. Проверьте карты и арты перед экспортом.');
+  }
 
   return {
     app: 'GMHelper-5e24',
@@ -162,11 +206,19 @@ export function exportTemplateBundle(
   userImages: UserImageRecord[] = [],
 ) {
   const payload = buildTemplateBundlePayload(template, customRules, userImages);
+  downloadJson(payload, `shirma-${template.name.toLowerCase().replace(/[^a-zа-я0-9]+/gi, '-')}.json`);
+}
+
+export function downloadJson(payload: unknown, filename: string) {
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  downloadBlob(blob, filename);
+}
+
+export function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `shirma-${template.name.toLowerCase().replace(/[^a-zа-я0-9]+/gi, '-')}.json`;
+  a.download = filename;
   a.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

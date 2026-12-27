@@ -18,13 +18,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { GLOSSARY_ENTRIES } from '../data/glossary';
+import { useGlossaryTooltip } from './GlossaryTooltip';
 import { RULE_CATEGORY_LABELS } from '../data/themes';
 import { RuleBlock, RuleCategory, RuleContentSection } from '../types';
 import { RuleContentView } from './RuleContentView';
 
 interface CustomBlockModalProps {
   isOpen: boolean;
+  standard: boolean;
   editingRule?: RuleBlock | null;
   userImagesById?: Record<string, string>;
   onClose: () => void;
@@ -39,8 +40,16 @@ const DEFAULT_FREE_TEXT = `## Правило локации
 
 > **Подсказка Мастера:** Во время короткого отдыха алтарь восстанавливает \`1к4\` заряда.`;
 
+const DEFAULT_HEADERS = ['1к6', 'Событие / Эффект', 'Сл / Урон'];
+const DEFAULT_ROWS = [
+  ['1–2', 'Густой туман (слабо заслонённая область)', '—'],
+  ['3–4', 'Камнепад на тропе (лежащий ничком при провале)', 'Сл 13 / `2к6`'],
+  ['5–6', 'Тайник путника с зельем лечения', 'Анализ Сл 12'],
+];
+
 export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
   isOpen,
+  standard,
   editingRule,
   userImagesById,
   onClose,
@@ -55,12 +64,9 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
   const [richMarkdown, setRichMarkdown] = useState(DEFAULT_FREE_TEXT);
   const [backNote, setBackNote] = useState('');
   const [tableCaption, setTableCaption] = useState('');
-  const [headers, setHeaders] = useState<string[]>(['1к6', 'Событие / Эффект', 'Сл / Урон']);
-  const [rows, setRows] = useState<string[][]>([
-    ['1–2', 'Густой туман (слабо заслонённая область)', '—'],
-    ['3–4', 'Камнепад на тропе (лежащий ничком при провале)', 'Сл 13 / `2к6`'],
-    ['5–6', 'Тайник путника с зелье лечения', 'Анализ Сл 12'],
-  ]);
+  const [headers, setHeaders] = useState<string[]>(DEFAULT_HEADERS);
+  const [rows, setRows] = useState<string[][]>(DEFAULT_ROWS);
+  const { index: { entries: glossary } } = useGlossaryTooltip();
   const [imageId, setImageId] = useState<string | undefined>(undefined);
   const [imageSrc, setImageSrc] = useState<string | undefined>(undefined);
   const [imageCaption, setImageCaption] = useState('');
@@ -71,6 +77,9 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
   // Hydrate form when opening for edit or fresh creation
   useEffect(() => {
     if (!isOpen) return;
+    setHeaders(standard ? DEFAULT_HEADERS : ['Название', 'Описание']);
+    setRows(standard ? DEFAULT_ROWS : [['', '']]);
+    setTableCaption('');
     if (editingRule) {
       setTitle(editingRule.title);
       setEnTitle(editingRule.enTitle ?? '');
@@ -107,7 +116,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
               .join('\n\n'),
         );
       } else {
-        setRichMarkdown(DEFAULT_FREE_TEXT);
+        setRichMarkdown(standard ? DEFAULT_FREE_TEXT : '');
       }
 
       if (tblSec && tblSec.type === 'table') {
@@ -126,15 +135,14 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
       setCategory('gm-tools');
       setW(2);
       setH(2);
-      setRichMarkdown(DEFAULT_FREE_TEXT);
+      setRichMarkdown(standard ? DEFAULT_FREE_TEXT : '');
       setBackNote('');
-      setTableCaption('');
       setImageId(undefined);
       setImageSrc(undefined);
       setImageCaption('');
       setImageFit('contain');
     }
-  }, [isOpen, editingRule]);
+  }, [isOpen, editingRule, standard]);
 
   const previewRule = useMemo<RuleBlock>(() => {
     const sections: RuleContentSection[] = [];
@@ -151,7 +159,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
         sections.push({
           type: 'text',
           paragraphs: [],
-          richMarkdown: richMarkdown.trim() || 'Введите текст блока...',
+          richMarkdown: richMarkdown.trim(),
         });
       }
       if (kind === 'table' || kind === 'both') {
@@ -498,7 +506,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                     <select
                       defaultValue=""
                       onChange={(e) => {
-                        const entry = GLOSSARY_ENTRIES.find((g) => g.id === e.target.value);
+                        const entry = glossary.find((g) => g.id === e.target.value);
                         if (entry) {
                           insertWrap(`[[${entry.id}|`, ']]', entry.term.toLowerCase());
                         }
@@ -506,9 +514,9 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                       }}
                     >
                       <option value="">+ Термин…</option>
-                      {GLOSSARY_ENTRIES.map((g) => (
+                      {glossary.map((g) => (
                         <option key={g.id} value={g.id}>
-                          {g.term} [{g.enTerm}]
+                          {g.term}{g.enTerm && ' [' + g.enTerm + ']'}
                         </option>
                       ))}
                     </select>
@@ -517,11 +525,12 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
 
                 <textarea
                   ref={textareaRef}
+                  required={kind === 'text'}
                   className="rich-textarea"
                   rows={kind === 'both' ? 6 : 9}
                   value={richMarkdown}
                   onChange={(e) => setRichMarkdown(e.target.value)}
-                  placeholder="Пишите текст свободно — термины глоссария (ослеплённый, укрытие, короткий отдых и др.) подсветятся тултипами автоматически!"
+                  placeholder="Введите текст. Термины из глоссария ширмы подсветятся автоматически."
                 />
               </div>
             )}
@@ -625,7 +634,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
 
           {/* RIGHT: LIVE D&D 5e24 PREVIEW */}
           <div className="modal-preview-pane">
-            <div className="preview-label">Живой предпросмотр (стиль D&D 5e24)</div>
+            <div className="preview-label">Живой предпросмотр</div>
             <div className="preview-parchment-card">
               <div className="preview-card-head">
                 <span className="preview-card-title">{previewRule.title}</span>

@@ -23,42 +23,45 @@ function openMediaDb(): Promise<IDBDatabase> {
 }
 
 export async function loadAllUserImages(): Promise<UserImageRecord[]> {
+  const db = await openMediaDb();
   try {
-    const db = await openMediaDb();
-    return await new Promise((resolve, reject) => {
+    return await new Promise<UserImageRecord[]>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.getAll();
-      req.onsuccess = () => {
-        const list = (req.result as UserImageRecord[]) ?? [];
-        list.sort((a, b) => b.createdAt - a.createdAt);
-        resolve(list);
-      };
-      req.onerror = () => reject(req.error);
+      const req = tx.objectStore(STORE_NAME).getAll();
+      tx.oncomplete = () => resolve(req.result.sort((a, b) => b.createdAt - a.createdAt));
+      tx.onabort = () => reject(tx.error);
     });
-  } catch {
-    return [];
+  } finally {
+    db.close();
   }
 }
 
-export async function saveUserImageRecord(record: UserImageRecord): Promise<void> {
+async function changeImages(update: (store: IDBObjectStore) => void) {
   const db = await openMediaDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).put(record);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      try {
+        update(tx.objectStore(STORE_NAME));
+      } catch (error) {
+        tx.abort();
+        reject(error);
+      }
+    });
+  } finally {
+    db.close();
+  }
 }
 
-export async function deleteUserImageRecord(id: string): Promise<void> {
-  const db = await openMediaDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+export function addUserImages(records: UserImageRecord[]) {
+  // A collision, including one caused by another tab, aborts the whole batch.
+  return changeImages(store => records.forEach(record => store.add(record)));
+}
+
+export function deleteUserImages(ids: string[]) {
+  return changeImages(store => ids.forEach(id => store.delete(id)));
 }
 
 /**
@@ -78,7 +81,7 @@ export async function importUserImageFile(file: File): Promise<UserImageRecord> 
     dataUrl: string;
     width: number;
     height: number;
-  }>((resolve) => {
+  }>((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
       const maxDim = 2048;
@@ -109,7 +112,7 @@ export async function importUserImageFile(file: File): Promise<UserImageRecord> 
         : canvas.toDataURL('image/jpeg', 0.88);
       resolve({ dataUrl: out, width: targetW, height: targetH });
     };
-    img.onerror = () => resolve({ dataUrl: rawDataUrl, width: 800, height: 600 });
+    img.onerror = () => reject(new Error('Файл не является изображением'));
     img.src = rawDataUrl;
   });
 
@@ -123,6 +126,6 @@ export async function importUserImageFile(file: File): Promise<UserImageRecord> 
     createdAt: Date.now(),
   };
 
-  await saveUserImageRecord(record);
+  await addUserImages([record]);
   return record;
 }
